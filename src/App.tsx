@@ -4,7 +4,10 @@ import { Redirect, Route, Router as WouterRouter, Switch, useLocation } from 'wo
 import { Layout } from './components/layout/Layout';
 import { getAuthSession, signOut } from './api';
 import { Login, Register } from './pages/Auth';
+import AcademicCalendar from './pages/AcademicCalendar';
 import Attendance from './pages/Attendance';
+import Classes from './pages/Classes';
+import Dashboard from './pages/Dashboard';
 import Directory from './pages/Directory';
 import EditProfile from './pages/EditProfile';
 import Home from './pages/Home';
@@ -59,12 +62,22 @@ function Router() {
           {auth.isLoading ? (
             <p className="content-section muted-message">Checking your sign-in…</p>
           ) : auth.data?.user ? (
-            !auth.data.user.studentId && location !== '/join' ? (
+            !auth.data?.user.studentId &&
+            location !== '/join' &&
+            location !== '/directory' &&
+            location !== '/resources' &&
+            location !== '/attendance' &&
+            location !== '/dashboard' &&
+            location !== '/classes' &&
+            location !== '/calendar' ? (
               <Redirect to="/join" />
             ) : (
               <Switch>
                 <Route path="/" component={Home} />
+                <Route path="/dashboard" component={Dashboard} />
                 <Route path="/directory" component={Directory} />
+                <Route path="/classes" component={Classes} />
+                <Route path="/calendar" component={AcademicCalendar} />
                 <Route path="/resources" component={Resources} />
                 <Route path="/attendance" component={Attendance} />
                 <Route path="/profile/:id" component={Profile} />

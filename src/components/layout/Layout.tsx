@@ -3,6 +3,7 @@ import type { AuthUser } from '../../types';
 import { Footer } from './Footer';
 import { Navbar } from './Navbar';
 
+
 export function Layout({
   children,
   user,

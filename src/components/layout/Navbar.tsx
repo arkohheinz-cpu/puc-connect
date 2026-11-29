@@ -1,6 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'wouter';
-import { ChevronDown, LogOut, Menu as MenuIcon, UserPlus } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Link, useLocation } from 'wouter';
+import {
+  BookOpen,
+  CalendarDays,
+  CalendarCheck,
+  GraduationCap,
+  LayoutDashboard,
+  LogOut,
+  Menu as MenuIcon,
+  UserPlus,
+  Users,
+  UserRound,
+  X,
+} from 'lucide-react';
 import type { AuthUser } from '../../types';
 
 export function Navbar({
@@ -10,21 +23,51 @@ export function Navbar({
   user: AuthUser | null;
   onLogout: () => void;
 }) {
+  const [location] = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
+  const drawerRef = useRef<HTMLElement>(null);
+  const backdropRef = useRef<HTMLButtonElement>(null);
+
+  function closeMenu() {
+    setMenuOpen(false);
+    toggleRef.current?.focus();
+  }
 
   useEffect(() => {
     if (!menuOpen) return;
+    drawerRef.current?.querySelector<HTMLElement>('button, a[href]')?.focus();
     function handlePointerDown(event: PointerEvent) {
-      if (event.target instanceof Node && !menuRef.current?.contains(event.target)) {
-        setMenuOpen(false);
+      if (
+        event.target instanceof Node
+        && !menuRef.current?.contains(event.target)
+        && !drawerRef.current?.contains(event.target)
+        && !backdropRef.current?.contains(event.target)
+      ) {
+        closeMenu();
       }
     }
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === 'Escape') {
-        setMenuOpen(false);
-        toggleRef.current?.focus();
+        closeMenu();
+        return;
+      }
+      if (event.key === 'Tab') {
+        const focusable = drawerRef.current?.querySelectorAll<HTMLElement>('a[href], button:not([disabled])');
+        if (!focusable?.length) {
+          event.preventDefault();
+          return;
+        }
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
       }
     }
     document.addEventListener('pointerdown', handlePointerDown);
@@ -36,15 +79,31 @@ export function Navbar({
   }, [menuOpen]);
 
   return (
-    <header className="site-header">
-      <div className="header-inner">
-        <Link href="/" className="brand" aria-label="PU Circle home">
-          <span className="brand-mark">
-            <img src="/pentecost-university-logo.jpg" alt="" />
-          </span>
-          <span>PU Circle</span>
-        </Link>
-        {user ? (
+    <>
+      <header className={`site-header${location === '/dashboard' ? ' site-header-dashboard' : ''}`}>
+        <div className="header-inner">
+          <Link href="/" className="brand" aria-label="PU Circle home">
+            <span className="brand-mark">
+              <img src="/pentecost-university-logo.jpg" alt="" />
+            </span>
+            <span>PU Circle</span>
+          </Link>
+          {!user && (
+            <nav className="main-nav" aria-label="Main navigation">
+              <Link href="/login">Sign in</Link>
+              <Link href="/register">Create account</Link>
+            </nav>
+          )}
+          {!user && (
+            <Link href="/register" className="button button-primary header-cta header-cta-guest">
+              <UserPlus size={16} aria-hidden="true" />
+              Sign up
+            </Link>
+          )}
+        </div>
+      </header>
+      {user ? (
+        <div className={`student-menu-row${location === '/dashboard' ? ' student-menu-row-dashboard' : ''}`}>
           <div className="menu-wrapper" ref={menuRef}>
             <button
               ref={toggleRef}
@@ -52,54 +111,84 @@ export function Navbar({
               type="button"
               aria-label={menuOpen ? 'Close student menu' : 'Open student menu'}
               aria-expanded={menuOpen}
-              aria-controls="student-menu"
+              aria-controls={menuOpen ? 'student-menu' : undefined}
               onClick={() => setMenuOpen((open) => !open)}
             >
-              <MenuIcon size={17} aria-hidden="true" />
-              <span className="menu-label">Menu</span>
-              <ChevronDown className="menu-chevron" size={15} aria-hidden="true" />
+              <MenuIcon size={20} aria-hidden="true" />
             </button>
-            <nav
-              id="student-menu"
-              className="student-menu"
-              aria-label="Student options"
-              hidden={!menuOpen}
-            >
-              <Link href="/directory" onClick={() => setMenuOpen(false)}>Directory</Link>
-              <Link href="/resources" onClick={() => setMenuOpen(false)}>Study resources</Link>
-              <Link href="/attendance" onClick={() => setMenuOpen(false)}>Attendance</Link>
-              <Link
-                href={user.studentId ? `/profile/${user.studentId}` : '/join'}
-                onClick={() => setMenuOpen(false)}
-              >
-                {user.studentId ? 'My profile' : 'Join Directory'}
-              </Link>
-              <button
-                className="student-menu-action"
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onLogout();
-                }}
-              >
-                <LogOut size={16} aria-hidden="true" />
-                Sign out
-              </button>
-            </nav>
+            {menuOpen && createPortal(
+              <>
+                <button
+                  ref={backdropRef}
+                  className="student-menu-backdrop"
+                  type="button"
+                  aria-label="Close student menu"
+                  onClick={closeMenu}
+                />
+                <nav
+                  ref={drawerRef}
+                  id="student-menu"
+                  className="student-menu"
+                  aria-label="Student menu"
+                  role="dialog"
+                  aria-modal="true"
+                >
+                  <div className="student-menu-heading">
+                    <span>PU Circle</span>
+                    <button className="student-menu-close" type="button" aria-label="Close menu" onClick={closeMenu}>
+                      <X size={20} aria-hidden="true" />
+                    </button>
+                  </div>
+                  <Link href="/dashboard" className="student-menu-dashboard" onClick={closeMenu}>
+                    <LayoutDashboard size={17} aria-hidden="true" />
+                    Dashboard
+                  </Link>
+                  <Link href="/directory" className="student-menu-link" onClick={closeMenu}>
+                    <Users size={17} aria-hidden="true" />
+                    Directory
+                  </Link>
+                  <Link href="/classes" className="student-menu-link" onClick={closeMenu}>
+                    <GraduationCap size={17} aria-hidden="true" />
+                    Classes
+                  </Link>
+                  <Link href="/calendar" className="student-menu-link" onClick={closeMenu}>
+                    <CalendarDays size={17} aria-hidden="true" />
+                    Timetable & calendar
+                  </Link>
+                  <Link href="/resources" className="student-menu-link" onClick={closeMenu}>
+                    <BookOpen size={17} aria-hidden="true" />
+                    Study resources
+                  </Link>
+                  <Link href="/attendance" className="student-menu-link" onClick={closeMenu}>
+                    <CalendarCheck size={17} aria-hidden="true" />
+                    Attendance
+                  </Link>
+                  <Link
+                    href={user.studentId ? `/profile/${user.studentId}` : '/join'}
+                    className="student-menu-link"
+                    onClick={closeMenu}
+                  >
+                    <UserRound size={17} aria-hidden="true" />
+                    {user.studentId ? 'My profile' : 'Join Directory'}
+                  </Link>
+                  <button
+                    className="student-menu-action"
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onLogout();
+                    }}
+                  >
+                    <LogOut size={16} aria-hidden="true" />
+                    Sign out
+                  </button>
+                </nav>
+              </>,
+              document.body,
+            )}
           </div>
-        ) : (
-          <nav className="main-nav" aria-label="Main navigation">
-            <Link href="/login">Sign in</Link>
-            <Link href="/register">Create account</Link>
-          </nav>
-        )}
-        {!user && (
-          <Link href="/register" className="button button-primary header-cta header-cta-guest">
-            <UserPlus size={16} aria-hidden="true" />
-            Sign up
-          </Link>
-        )}
-      </div>
-    </header>
+        </div>
+      ) : null}
+    </>
   );
 }

@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { ArrowRight, BookOpen, GraduationCap, Users } from 'lucide-react';
+import { ArrowRight, BookOpen, GraduationCap, ImagePlus, Upload, Users } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useLocation } from 'wouter';
 import { getAuthSession, getStats, getStudent, listStudents } from '../api';
@@ -68,6 +68,19 @@ export default function Home() {
             />
             <button className="button button-gold" type="submit">Search directory</button>
           </form>
+          <div className="hero-upload-actions">
+            <Link href="/resources" className="button button-gold">
+              <Upload size={16} aria-hidden="true" />
+              Upload study materials
+            </Link>
+            <Link
+              href={studentId ? `/edit/${studentId}` : '/join'}
+              className="button button-outline"
+            >
+              <ImagePlus size={16} aria-hidden="true" />
+              {studentId ? 'Add or change profile photo' : 'Create a profile and add a photo'}
+            </Link>
+          </div>
           <Link
             href={studentId ? `/profile/${studentId}` : '/join'}
             className="hero-secondary-link"

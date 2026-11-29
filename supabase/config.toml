@@ -1,0 +1,4 @@
+project_id = "pu-circle"
+
+[functions.attendance-ingest]
+verify_jwt = false

@@ -57,16 +57,20 @@ function readPhoto(file: File): Promise<string> {
 
 export function StudentForm({
   student,
+  accountEmail = '',
   submitLabel,
   pending,
   onSubmit,
 }: {
   student?: Student;
+  accountEmail?: string;
   submitLabel: string;
   pending: boolean;
   onSubmit: (data: StudentInput) => Promise<void>;
 }) {
-  const [values, setValues] = useState<FormValues>(() => toFormValues(student));
+  const [values, setValues] = useState<FormValues>(() => (
+    student ? toFormValues(student) : { ...emptyValues, email: accountEmail }
+  ));
   const [preview, setPreview] = useState<string>(values.photoUrl ?? '');
   const [photoError, setPhotoError] = useState('');
   const { data: departments = [], error: departmentsError } = useQuery({
@@ -79,6 +83,8 @@ export function StudentForm({
     enabled: departments.includes(values.department),
   });
 
+  
+
   useEffect(() => {
     if (!preview.startsWith('blob:')) return;
     return () => URL.revokeObjectURL(preview);
@@ -87,6 +93,8 @@ export function StudentForm({
   function update<K extends keyof FormValues>(key: K, value: FormValues[K]) {
     setValues((current) => ({ ...current, [key]: value }));
   }
+
+  
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -211,7 +219,16 @@ export function StudentForm({
         <div className="form-grid">
           <label className="field">
             <span>Email</span>
-            <input type="email" maxLength={254} value={values.email ?? ''} onChange={(e) => update('email', e.target.value)} />
+            <input
+              type="email"
+              maxLength={254}
+              readOnly={!student && Boolean(accountEmail)}
+              value={values.email ?? ''}
+              onChange={(e) => update('email', e.target.value)}
+            />
+            {!student && accountEmail && (
+              <span className="field-hint">This email is linked to your verified sign-in account.</span>
+            )}
           </label>
           <label className="field">
             <span>Phone</span>

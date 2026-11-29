@@ -13,7 +13,7 @@ export default function VerifyEmail() {
     'verifying' | 'verified' | 'failed'
   >('verifying');
   const [verificationError, setVerificationError] = useState('');
-  const [studentId, setStudentId] = useState<number | null>(null);
+  const [studentId, setStudentId] = useState<string | number | null>(null);
   const [email, setEmail] = useState(() => localStorage.getItem("pendingVerificationEmail") || '');
   const [resendMessage, setResendMessage] = useState('');
   const [resendError, setResendError] = useState('');
@@ -31,7 +31,7 @@ export default function VerifyEmail() {
           user: session.user,
           csrfToken: session.csrfToken,
         });
-        setStudentId(session.user.studentId);
+        setStudentId(session.user?.studentId ?? null);
         setVerificationStatus('verified');
       } catch (error) {
         setVerificationStatus('failed');

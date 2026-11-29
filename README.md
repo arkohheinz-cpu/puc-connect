@@ -1,49 +1,93 @@
 # PU Circle
 
-A student directory built with React, TypeScript, Vite, Express, and SQLite. Profiles and account records are stored in `data/students.sqlite` on the computer running the API.
+PU Circle is a React, TypeScript, and Vite application hosted as a static site on Firebase Hosting. Supabase provides authentication, PostgreSQL data, and private storage for study resources.
 
 ## Requirements
 
 - Node.js 20.19+ or 22.12+
 - npm
+- A Supabase project configured for this application
 
-## Run locally
+## Local development
 
-1. Open a terminal in this project folder.
-2. Install dependencies: `npm install`
-3. Start the API and web app: `npm run dev`
-4. Open the URL printed by Vite (normally `http://localhost:5173`).
+1. Copy `.env.example` to `.env`.
+2. Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` to your Supabase project URL and publishable/anon key.
+3. Run `npm install`, then `npm run dev`.
+4. Open the Vite URL printed in the terminal.
 
-The API is available at `http://127.0.0.1:3001`. In development, Vite proxies `/api` requests to it. To create a production frontend, run `npm run build`; `npm start` serves the built app and API on `http://127.0.0.1:3001`.
+Run `npm run build` to type-check and create the production site in `dist/`. Run `npm run preview` to preview that build locally. Firebase Hosting serves the `dist/` directory; deploy it with `firebase deploy --only hosting` after building.
 
-## Accounts and profile access
+Only the Supabase publishable/anon key belongs in frontend configuration. Never use a Supabase service-role key in the browser or commit credentials.
 
-- The directory and profile pages require sign-in. Anyone can register, but each account must verify its email before signing in.
-- Passwords must be at least 8 characters (up to 128); letters, numbers, symbols, and any combination are accepted. Passwords are stored as salted scrypt hashes.
-- Email verification uses single-use links that expire after 24 hours. Existing accounts must verify once after this upgrade; a valid login attempt will send their link.
-- Sessions use random, server-stored tokens in `HttpOnly` cookies, expire after seven days, and can be ended by signing out.
-- Profile writes are authenticated and each account can create and edit only its own profile. The API also checks CSRF tokens, limits sign-in/registration attempts, and applies security response headers.
-- Existing profiles are kept but are unclaimed and cannot be edited by a new account. They are never automatically assigned based only on matching, unverified email addresses.
+## Supabase setup
 
-## Study resources
+The browser app connects to Supabase through `src/supabase.ts`. Its database must provide the `students` and `study_resources` tables and the columns used by `src/api.ts`. Authentication, row-level security, and storage policies must permit each operation only for the signed-in user and resources they are authorized to access.
 
-Signed-in students with a profile can share PDF, PowerPoint, and Word files, MP4/MOV/WebM videos (up to 500 MB each), and text announcements from the **Study resources** menu. Video uploads can set a playback start time and optional end time; the player previews that clip, while downloads contain the full video. Each item can be limited to a selected program or shared with all students. Students can view or download items they can access, and only the uploader can delete an item. Each account can share up to 25 items. Resource metadata is stored in SQLite; large files are streamed to the persistent `data/study-resources` directory beside the database. Back up this directory with the database. When deploying behind a reverse proxy, allow request bodies up to 500 MB and configure a suitable upload timeout.
+Create a private Storage bucket named `study-resources`. Configure its maximum object size to at least 500 MB if the Supabase plan supports that size. The app creates short-lived signed URLs for viewing and downloading files. Profile photos are stored in the `students` table.
 
-The separate **Attendance** menu is currently a placeholder. Attendance recording is planned for lecturers or class representatives to create class sessions and mark students present or absent.
+The profile ownership migration links each profile to one verified Supabase account, backfills unambiguous matches by verified email, and enforces one profile per account. If an account already owns multiple profiles, it keeps the most recently updated one linked and leaves the other profile rows intact but unlinked; resolve any orphaned auth-user references before applying migrations. Users can edit or delete only their own profile; deleting a profile does not delete the login account, so the user can create a new profile later.
 
-## Hosting securely
+The study-resource access migration gives signed-in users access to all-student resources and students access to resources for their own program. Only users with a profile can publish resources; database and Storage policies restrict uploads and deletes to the resource owner. It creates or secures the private `study-resources` bucket and sets the upload limit to 500 MB, subject to the project plan's limits.
 
-The server binds to `127.0.0.1` by default. To host it, place it behind an HTTPS reverse proxy and set `NODE_ENV=production` so cookies are marked `Secure`. Set `HOST=0.0.0.0` only when the proxy needs network access to the app. Set `TRUST_PROXY_HOPS` to the exact number of trusted proxy hops (usually `1` for one reverse proxy); do not trust arbitrary client-supplied forwarding headers.
+Firebase Hosting only serves the frontend and does not provide the app's database or file storage. Review and apply all Supabase migrations and policies before deploying the app.
 
-Configure email delivery before using registration:
+### Attendance setup
 
-- `SMTP_HOST`, `SMTP_PORT`, and `SMTP_FROM` are required.
-- Set `SMTP_USER` and `SMTP_PASSWORD` together when the server requires authentication.
-- Port 465 uses TLS by default; other ports require STARTTLS. Set `SMTP_SECURE=true` for implicit TLS on a different port.
-- `PUBLIC_APP_URL` is the app's public base URL, such as `https://directory.example.com`; production requires HTTPS. In development the link uses the requesting localhost app origin when available (normally Vite at `http://localhost:5173`).
+Attendance is implemented on Supabase and is not part of the legacy SQLite API. Before using it:
 
-Keep SMTP credentials in environment variables or a secrets manager, never in source control. Production startup fails if the SMTP or public URL settings are missing or invalid. In development, if email delivery is unavailable, the API logs the failure and the sign-in page offers a one-click verification link after the user enters the correct password; verification then signs them in automatically. The resend page directs local users to this password-checked flow. Never use development links as a production email service.
+1. Link the Supabase CLI to the intended project and apply the migrations in `supabase/migrations/`:
 
-The SQLite store and sign-in throttling are designed for a single server process and a trusted persistent disk. Do not run multiple replicas against this file-backed database. The in-memory sign-in rate limit resets when the process restarts. Configure backups and restrict filesystem access to the database.
+   ```powershell
+   supabase link --project-ref <project-ref>
+   supabase db push
+   ```
 
-Set `DATABASE_PATH` to use a different absolute database path. Uploaded profile photos are stored as data URLs in SQLite. This starter app does not provide password recovery, MFA, or account invitations.
+   Review them in a staging project first; this repository cannot apply or validate them against your remote database.
+2. In the Supabase SQL editor, identify the verified account that will bootstrap attendance administration and grant it the `platform_admin` role:
+
+   ```sql
+   insert into public.attendance_roles (user_id, role)
+   values ('<verified-auth-user-uuid>', 'platform_admin');
+   ```
+
+   Keep this as a trusted operator action. There is deliberately no public role-bootstrap endpoint.
+3. Use the Attendance page to import a Registrar CSV. Required headers are `student_number`, `student_name`, `course_code`, `section_code`, and `term_code`. Optional headers include `student_email`, `course_title`, `term_title`, `term_start`, `term_end`, `program`, `department`, `year`, and `external_section_id`. A complete-snapshot option withdraws missing enrolments only for sections represented in that file; leave it unchecked for partial files.
+4. Assign lecturers from the page using their verified PU Circle account email. Students can link their own record only when their PU Circle email is verified and matches the Registrar roster.
+5. The academic calendar migration adds class, examination, registration, holiday, and academic events. Attendance administrators can create terms/courses/sections and university-wide events; lecturers can add events only for sections they manage; linked students can view only their enrolled sections and public events. Calendar times are stored and displayed in Africa/Accra time. Apply the migration before using Classes or Timetable & calendar.
+6. To receive signed external events, set one or more comma-separated, high-entropy webhook secrets in Supabase Function secrets as `ATTENDANCE_WEBHOOK_SECRETS`, then deploy `supabase/functions/attendance-ingest`:
+
+   ```powershell
+   supabase secrets set ATTENDANCE_WEBHOOK_SECRETS="<new-random-secret>"
+   supabase functions deploy attendance-ingest
+   ```
+
+   Never put these secrets in `.env`, frontend variables, or source control. Rotate secrets by temporarily configuring both old and new secrets, switching the sender, then removing the old one. The endpoint requires:
+
+   - `x-attendance-timestamp`: Unix seconds, within five minutes of server time.
+   - `x-attendance-signature`: `sha256=` followed by the lowercase hex HMAC-SHA256 of `<timestamp>.<exact raw request body>`.
+   - JSON with `sourceSystem`, `batchId`, and 1–5,000 `events`. Each event has `externalEventId`, `studentNumber`, `externalSessionId`, `eventType` (`check_in` or `check_out`), and an ISO `occurredAt` timestamp with an explicit timezone.
+
+   For example, a body has this shape (use real IDs only in the authorized sender):
+
+   ```json
+   {
+     "sourceSystem": "campus-reader",
+     "batchId": "batch-unique-to-this-payload",
+     "events": [{
+       "externalEventId": "event-unique-within-source",
+       "studentNumber": "PU000000",
+       "externalSessionId": "source-session-id",
+       "eventType": "check_in",
+       "occurredAt": "2026-11-26T09:05:00Z"
+     }]
+   }
+   ```
+
+   The signed body is limited to 2 MB. Reuse the same batch ID only for byte-identical retries; event IDs are also idempotent per source. Reuse of a batch/event ID with different data is rejected. External session IDs must be mapped on an open PU Circle session and must match the source system exactly. Events outside the 30-minute session window, from inactive/unmatched roster records, or for non-enrolled students are not applied. Attendance administrators can review exceptions and retry unresolved events after correcting roster or session mappings; events that still fail the session or enrolment checks remain rejected.
+6. Only an authorized lecturer or attendance administrator can finalize an open session. Lecturers can finalize after its scheduled end; administrators can close early. The database creates absences only at finalization and records manual changes in an audit log. Students see only their own records; lecturers are limited to assigned sections; auditors have read-only attendance access.
+
+The connector is vendor-neutral; it does not claim compatibility with any particular device or attendance vendor. Confirm that the vendor can supply the documented student number, event ID, session ID, and timestamp fields, and test with anonymized data in staging before production. Verify the migration against the actual Supabase schema, obtain university privacy/security approval, and load-test expected peak traffic before importing real student data. The 5,000-student target has not been performance-certified by a production load test.
+
+## Legacy local API
+
+`server/` contains an older Express/SQLite implementation. The current Firebase/Supabase frontend does not call it, and its SQLite data is separate from Supabase. It is not started by the normal `npm run dev` command. To run it intentionally for legacy work, use `npm run legacy:api`; do not treat it as the backend for the hosted app.

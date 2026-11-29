@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Download,
   Files,
@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
+import { Link } from 'wouter';
 import {
   createStudyResource,
   deleteStudyResource,
@@ -45,6 +46,7 @@ function isStudyResourceKind(value: string): value is StudyResourceKind {
 }
 
 function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
   return bytes < 1024 * 1024
     ? `${Math.max(1, Math.round(bytes / 1024))} KB`
     : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -64,6 +66,20 @@ function videoTimeToSeconds(value: string): number | null {
   return Number.isSafeInteger(seconds) ? seconds : null;
 }
 
+function validateStudyFile(file: File, kind: StudyResourceKind): string | null {
+  if (file.size === 0 || file.size > MAX_FILE_BYTES) {
+    return 'Files and videos must be larger than 0 bytes and no larger than 500 MB.';
+  }
+  const extension = file.name.slice(file.name.lastIndexOf('.')).toLowerCase();
+  const mimeType = mimeTypes[extension];
+  if (!mimeType || (kind === 'video') !== mimeType.startsWith('video/')) {
+    return kind === 'video'
+      ? 'Choose an MP4, MOV, or WebM video.'
+      : 'Choose a PDF, PowerPoint, or Word file.';
+  }
+  return null;
+}
+
 export default function Resources() {
   const queryClient = useQueryClient();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -76,7 +92,7 @@ export default function Resources() {
   const [filterProgram, setFilterProgram] = useState('');
   const [audience, setAudience] = useState<ResourceAudience>('program');
   const [file, setFile] = useState<File | null>(null);
-  const [uploadProgress, setUploadProgress] = useState(0);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
   const auth = useQuery({
     queryKey: ['auth'],
     queryFn: ({ signal }) => getAuthSession(signal),
@@ -120,6 +136,8 @@ export default function Resources() {
         return createStudyResource(payload);
       }
       if (!input.file) throw new Error('Choose a file to share.');
+      const fileError = validateStudyFile(input.file, input.kind);
+      if (fileError) throw new Error(fileError);
       const startSeconds = input.kind === 'video' ? videoTimeToSeconds(input.clipStart) : 0;
       const endSeconds = input.kind === 'video' && input.clipEnd
         ? videoTimeToSeconds(input.clipEnd)
@@ -130,18 +148,9 @@ export default function Resources() {
       if (endSeconds !== null && endSeconds <= startSeconds) {
         throw new Error('Clip end time must be after the start time.');
       }
-      if (input.file.size === 0 || input.file.size > MAX_FILE_BYTES) {
-        throw new Error('Files and videos must be larger than 0 bytes and no larger than 500 MB.');
-      }
       const extension = input.file.name.slice(input.file.name.lastIndexOf('.')).toLowerCase();
       const mimeType = mimeTypes[extension];
-      if (!mimeType || (input.kind === 'video') !== mimeType.startsWith('video/')) {
-        throw new Error(
-          input.kind === 'video'
-            ? 'Choose an MP4, MOV, or WebM video.'
-            : 'Choose a PDF, PowerPoint, or Word file.',
-        );
-      }
+      if (!mimeType) throw new Error('Choose a supported file type.');
       const payload: StudyResourceUploadInput = {
         title: input.title,
         program: input.program,
@@ -152,8 +161,7 @@ export default function Resources() {
           ? { clipStart: input.clipStart, ...(input.clipEnd ? { clipEnd: input.clipEnd } : {}) }
           : {}),
       };
-      setUploadProgress(0);
-      return uploadStudyResource(payload, input.file, setUploadProgress);
+      return uploadStudyResource(payload, input.file);
     },
     onSuccess: async (resource) => {
       toast.success(resource.kind === 'announcement' ? 'Announcement posted.' : 'Study resource shared.');
@@ -162,7 +170,6 @@ export default function Resources() {
       setFile(null);
       setClipStart('00:00:00');
       setClipEnd('');
-      setUploadProgress(0);
       if (fileInput.current) fileInput.current.value = '';
       await queryClient.invalidateQueries({ queryKey: ['study-resources'] });
     },
@@ -174,10 +181,12 @@ export default function Resources() {
     mutationFn: deleteStudyResource,
     onSuccess: async () => {
       toast.success('Resource removed.');
-      await queryClient.invalidateQueries({ queryKey: ['study-resources'] });
     },
     onError: (error) => {
       toast.error(error instanceof Error ? error.message : 'Could not remove this resource.');
+    },
+    onSettled: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['study-resources'] });
     },
   });
 
@@ -186,6 +195,25 @@ export default function Resources() {
       setUploadProgram(profile.data.program);
     }
   }, [profile.data?.program, uploadProgram]);
+
+  const fileResources = resources.data?.filter((resource) => resource.kind !== 'announcement') ?? [];
+  const fileUrlQueries = useQueries({
+    queries: fileResources.map((resource) => ({
+      queryKey: ['study-resource-urls', resource.id, resource.filePath],
+      queryFn: async () => {
+        if (!resource.filePath) throw new Error('The saved file path is missing.');
+        const [previewUrl, downloadUrl] = await Promise.all([
+          getStudyResourceDownloadUrl(resource.filePath),
+          getStudyResourceDownloadUrl(resource.filePath, true),
+        ]);
+        return { previewUrl, downloadUrl };
+      },
+      staleTime: 50 * 60 * 1000,
+    })),
+  });
+  const fileUrlQueriesById = new Map(
+    fileResources.map((resource, index) => [resource.id, fileUrlQueries[index]]),
+  );
 
   function submitUpload(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -211,6 +239,8 @@ export default function Resources() {
     }
   }
 
+  const selectedFileError = file ? validateStudyFile(file, kind) : null;
+
   return (
     <section className="content-section resources-section">
       <div className="page-heading">
@@ -220,12 +250,26 @@ export default function Resources() {
       </div>
 
       <div className="resource-layout">
+        {!studentId ? (
+          <div className="resource-upload resource-prerequisite form-card">
+            <h2>Complete your profile to share</h2>
+            <p>Create your student profile first. Then you can upload files, videos, and announcements for your program.</p>
+            <Link href="/join" className="button button-primary">Complete profile</Link>
+          </div>
+        ) : profile.isLoading ? (
+          <p className="resource-upload form-card muted-message" role="status">Loading your student profile…</p>
+        ) : profile.error ? (
+          <div className="resource-upload resource-prerequisite form-card" role="alert">
+            <h2>Could not load your profile</h2>
+            <p>{profile.error.message}</p>
+          </div>
+        ) : (
         <form className="resource-upload form-card" onSubmit={submitUpload}>
           <div className="resource-panel-heading">
             <Upload size={19} aria-hidden="true" />
             <div>
               <h2>Share with students</h2>
-              <p>Files and videos up to 500 MB; text announcements up to 5,000 characters. Up to 25 shared items per student.</p>
+              <p>Files and videos up to 500 MB; text announcements up to 5,000 characters.</p>
             </div>
           </div>
           <label className="field">
@@ -314,22 +358,51 @@ export default function Resources() {
               <span className="field-hint">Maximum 5,000 characters.</span>
             </label>
           ) : (
-            <label className="field">
-              {kind === 'video' ? 'Video file' : 'File or slides'}
-              <input
-                ref={fileInput}
-                type="file"
-                accept={kind === 'video' ? '.mp4,.mov,.webm' : '.pdf,.ppt,.pptx,.doc,.docx'}
-                required
-                disabled={upload.isPending}
-                onChange={(event) => setFile(event.target.files?.[0] ?? null)}
-              />
+            <div className="field">
+              <span>{kind === 'video' ? 'Video file *' : 'File or slides *'}</span>
+              <div
+                className={`resource-file-picker${isDraggingFile ? ' is-dragging' : ''}`}
+                onDragOver={(event) => {
+                  event.preventDefault();
+                  setIsDraggingFile(true);
+                }}
+                onDragLeave={(event) => {
+                  const nextTarget = event.relatedTarget;
+                  if (!(nextTarget instanceof Node) || !event.currentTarget.contains(nextTarget)) {
+                    setIsDraggingFile(false);
+                  }
+                }}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  setIsDraggingFile(false);
+                  setFile(event.dataTransfer.files[0] ?? null);
+                }}
+              >
+                <Upload size={20} aria-hidden="true" />
+                <div>
+                  <label htmlFor="resource-file">
+                    {file ? file.name : 'Choose a file or drop it here'}
+                  </label>
+                  <span>{file ? formatFileSize(file.size) : 'Select a file from your device'}</span>
+                  <input
+                    ref={fileInput}
+                    id="resource-file"
+                    type="file"
+                    accept={kind === 'video' ? '.mp4,.mov,.webm' : '.pdf,.ppt,.pptx,.doc,.docx'}
+                    aria-required="true"
+                    aria-invalid={Boolean(selectedFileError)}
+                    disabled={upload.isPending}
+                    onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+                  />
+                </div>
+              </div>
               <span className="field-hint">
                 {kind === 'video'
                   ? 'MP4, MOV, or WebM. Maximum file size: 500 MB.'
                   : 'PDF, PowerPoint, or Word. Maximum file size: 500 MB.'}
               </span>
-            </label>
+              {selectedFileError && <span className="field-error" role="alert">{selectedFileError}</span>}
+            </div>
           )}
           {kind === 'video' && (
             <div className="video-time-fields">
@@ -361,15 +434,15 @@ export default function Resources() {
           )}
           {upload.isPending && kind !== 'announcement' && (
             <div className="upload-progress">
-              <progress max={100} value={uploadProgress} aria-label="Upload progress" />
-              <span>{uploadProgress === 100 ? 'Finishing upload…' : `Uploading ${uploadProgress}%`}</span>
+              <progress aria-label="Upload in progress" />
+              <span>Uploading {file?.name ?? 'file'}…</span>
             </div>
           )}
           {programs.error && <p className="field-error" role="alert">Could not load programs: {programs.error.message}</p>}
           <button
             className="button button-primary resource-submit"
             type="submit"
-            disabled={upload.isPending || !uploadProgram}
+            disabled={upload.isPending || !uploadProgram || Boolean(selectedFileError)}
           >
             <Upload size={16} aria-hidden="true" />
             {upload.isPending
@@ -381,6 +454,7 @@ export default function Resources() {
                   : 'Share file'}
           </button>
         </form>
+        )}
 
         <div className="resource-list-panel">
           <div className="resource-list-heading">
@@ -407,91 +481,111 @@ export default function Resources() {
             <div className="empty-state"><p className="field-error" role="alert">Could not load resources: {resources.error.message}</p></div>
           ) : resources.data?.length ? (
             <div className="resource-list">
-              {resources.data.map((resource) => (
-                <article className="resource-card" key={resource.id}>
-                  <div className="resource-file-icon">
-                    {resource.kind === 'announcement' ? (
-                      <Megaphone size={20} aria-hidden="true" />
-                    ) : resource.kind === 'video' ? (
-                      <Video size={20} aria-hidden="true" />
-                    ) : (
-                      <Files size={20} aria-hidden="true" />
-                    )}
-                  </div>
-                  <div className="resource-card-content">
-                    <h3>{resource.title}</h3>
-                    <p className="resource-metadata">
-                      {resource.program} · {resource.kind === 'announcement'
-                        ? 'Announcement'
-                        : `${resource.fileName} · ${formatFileSize(resource.fileSize)}${
-                            resource.kind === 'video'
-                              ? ` · Clip ${formatVideoTime(resource.clipStartSeconds ?? 0)}–${
-                                  resource.clipEndSeconds === null
-                                    ? 'end'
-                                    : formatVideoTime(resource.clipEndSeconds)
-                                }`
-                              : ''
-                          }`}
-                    </p>
-                    <p className="resource-byline">
-                      Shared by {resource.uploaderName} · {resource.audience === 'all' ? 'All students' : 'Program only'}
-                    </p>
-                    {resource.kind === 'announcement' ? (
-                      <p className="resource-announcement-body">{resource.announcementBody}</p>
-                    ) : resource.kind === 'video' ? (
-                      <video
-                        className="resource-video"
-                        controls
-                        preload="metadata"
-                        src={getStudyResourceDownloadUrl(resource.id)}
-                        aria-label={resource.title}
-                        onLoadedMetadata={(event) => {
-                          const start = resource.clipStartSeconds ?? 0;
-                          event.currentTarget.currentTime = Math.min(start, event.currentTarget.duration);
-                        }}
-                        onTimeUpdate={(event) => {
-                          const player = event.currentTarget;
-                          const start = resource.clipStartSeconds ?? 0;
-                          if (player.currentTime < start) {
-                            player.currentTime = start;
-                            return;
-                          }
-                          if (
-                            resource.clipEndSeconds !== null &&
-                            player.currentTime >= resource.clipEndSeconds
-                          ) {
-                            player.currentTime = resource.clipEndSeconds;
-                            player.pause();
-                          }
-                        }}
-                      />
-                    ) : null}
-                  </div>
-                  <div className="resource-actions">
-                    {resource.kind !== 'announcement' && (
-                      <a
-                        className="button button-outline"
-                        href={getStudyResourceDownloadUrl(resource.id, true)}
-                        aria-label={`Download ${resource.title}`}
-                      >
-                        <Download size={16} aria-hidden="true" />
-                        Download
-                      </a>
-                    )}
-                    {resource.isOwnedByCurrentUser && (
-                      <button
-                        className="button button-quiet resource-delete"
-                        type="button"
-                        aria-label={`Delete ${resource.title}`}
-                        disabled={remove.isPending}
-                        onClick={() => removeResource(resource.id)}
-                      >
-                        <Trash2 size={16} aria-hidden="true" />
-                      </button>
-                    )}
-                  </div>
-                </article>
-              ))}
+              {resources.data.map((resource) => {
+                const fileUrlQuery = fileUrlQueriesById.get(resource.id);
+                const fileUrls = fileUrlQuery?.data;
+                return (
+                  <article className="resource-card" key={resource.id}>
+                    <div className="resource-file-icon">
+                      {resource.kind === 'announcement' ? (
+                        <Megaphone size={20} aria-hidden="true" />
+                      ) : resource.kind === 'video' ? (
+                        <Video size={20} aria-hidden="true" />
+                      ) : (
+                        <Files size={20} aria-hidden="true" />
+                      )}
+                    </div>
+                    <div className="resource-card-content">
+                      <h3>{resource.title}</h3>
+                      <p className="resource-metadata">
+                        {resource.program} · {resource.kind === 'announcement'
+                          ? 'Announcement'
+                          : `${resource.fileName} · ${formatFileSize(resource.fileSize)}${
+                              resource.kind === 'video'
+                                ? ` · Clip ${formatVideoTime(resource.clipStartSeconds ?? 0)}–${
+                                    resource.clipEndSeconds === null
+                                      ? 'end'
+                                      : formatVideoTime(resource.clipEndSeconds)
+                                  }`
+                                : ''
+                            }`}
+                      </p>
+                      <p className="resource-byline">
+                        Shared by {resource.uploaderName} · {resource.audience === 'all' ? 'All students' : 'Program only'}
+                      </p>
+                      {resource.kind === 'announcement' ? (
+                        <p className="resource-announcement-body">{resource.announcementBody}</p>
+                      ) : resource.kind === 'video' ? (
+                        fileUrls ? (
+                          <video
+                            className="resource-video"
+                            controls
+                            preload="metadata"
+                            src={fileUrls.previewUrl}
+                            aria-label={resource.title}
+                            onLoadedMetadata={(event) => {
+                              const start = resource.clipStartSeconds ?? 0;
+                              event.currentTarget.currentTime = Math.min(start, event.currentTarget.duration);
+                            }}
+                            onTimeUpdate={(event) => {
+                              const player = event.currentTarget;
+                              const start = resource.clipStartSeconds ?? 0;
+                              if (player.currentTime < start) {
+                                player.currentTime = start;
+                                return;
+                              }
+                              if (
+                                resource.clipEndSeconds !== null &&
+                                player.currentTime >= resource.clipEndSeconds
+                              ) {
+                                player.currentTime = resource.clipEndSeconds;
+                                player.pause();
+                              }
+                            }}
+                          />
+                        ) : (
+                          <p className="field-hint" role={fileUrlQuery?.isError ? 'alert' : 'status'}>
+                            {fileUrlQuery?.isError
+                              ? `Could not prepare video: ${fileUrlQuery.error.message}`
+                              : 'Preparing secure video preview…'}
+                          </p>
+                        )
+                      ) : null}
+                    </div>
+                    <div className="resource-actions">
+                      {resource.kind !== 'announcement' && (
+                        fileUrls ? (
+                          <a
+                            className="button button-outline"
+                            href={fileUrls.downloadUrl}
+                            aria-label={`Download ${resource.title}`}
+                          >
+                            <Download size={16} aria-hidden="true" />
+                            Download
+                          </a>
+                        ) : (
+                          <span className="field-hint" role={fileUrlQuery?.isError ? 'alert' : 'status'}>
+                            {fileUrlQuery?.isError
+                              ? `Download unavailable: ${fileUrlQuery.error.message}`
+                              : 'Preparing download…'}
+                          </span>
+                        )
+                      )}
+                      {resource.isOwnedByCurrentUser && (
+                        <button
+                          className="button button-quiet resource-delete"
+                          type="button"
+                          aria-label={`Delete ${resource.title}`}
+                          disabled={remove.isPending}
+                          onClick={() => removeResource(resource.id)}
+                        >
+                          <Trash2 size={16} aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
             </div>
           ) : (
             <div className="empty-state">

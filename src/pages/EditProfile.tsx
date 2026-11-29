@@ -3,17 +3,17 @@ import { Link, useLocation, useParams } from 'wouter';
 import { toast } from 'sonner';
 import { deleteStudent, getStudent, updateStudent } from '../api';
 import { StudentForm } from '../components/StudentForm';
-import type { StudentInput } from '../types';
+import type { AuthSession, StudentInput } from '../types';
 
 export default function EditProfile() {
   const { id: idParam } = useParams<{ id: string }>();
-  const id = Number(idParam);
+  const id = idParam ?? '';
   const queryClient = useQueryClient();
   const [, navigate] = useLocation();
   const { data: student, isLoading, error } = useQuery({
     queryKey: ['student', id],
     queryFn: () => getStudent(id),
-    enabled: Number.isInteger(id) && id > 0,
+    enabled: Boolean(id),
   });
   const update = useMutation({
     mutationFn: (data: StudentInput) => updateStudent(id, data),
@@ -32,8 +32,11 @@ export default function EditProfile() {
     try {
       await remove.mutateAsync();
       await queryClient.invalidateQueries();
-      toast.success('Your profile has been deleted.');
-      navigate('/directory');
+      queryClient.setQueryData<AuthSession>(['auth'], (session) => (
+        session?.user ? { ...session, user: { ...session.user, studentId: null } } : session
+      ));
+      toast.success('Your profile was deleted. Your account is still active.');
+      navigate('/join');
     } catch (deleteError) {
       toast.error(deleteError instanceof Error ? deleteError.message : 'Could not delete the profile.');
     }
@@ -46,6 +49,16 @@ export default function EditProfile() {
         <h1>Profile not found</h1>
         <p>{error instanceof Error ? error.message : 'This profile may have been removed.'}</p>
         <Link href="/directory" className="button button-primary">Back to directory</Link>
+      </section>
+    );
+  }
+
+  if (!student.isOwnedByCurrentUser) {
+    return (
+      <section className="content-section empty-state">
+        <h1>This is not your profile</h1>
+        <p>You can only edit or delete the profile linked to your signed-in account.</p>
+        <Link href={`/profile/${student.id}`} className="button button-primary">View profile</Link>
       </section>
     );
   }

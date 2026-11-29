@@ -5,11 +5,11 @@ import { getStudent } from '../api';
 
 export default function Profile() {
   const { id: idParam } = useParams<{ id: string }>();
-  const id = Number(idParam);
+  const id = idParam ?? '';
   const { data: student, isLoading, error } = useQuery({
     queryKey: ['student', id],
     queryFn: () => getStudent(id),
-    enabled: Number.isInteger(id) && id > 0,
+    enabled: Boolean(id),
   });
 
   if (isLoading) return <p className="content-section muted-message">Loading profile…</p>;
