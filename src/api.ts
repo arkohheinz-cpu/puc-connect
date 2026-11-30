@@ -1,4 +1,5 @@
 import supabase  from './supabase';
+import * as tus from 'tus-js-client';
 import type {
   AttendanceAccess,
   AttendanceException,
@@ -9,6 +10,7 @@ import type {
   AttendanceRosterEntry,
   AttendanceSection,
   AttendanceSession,
+  AttendanceStudentIdentity,
   AuthSession,
   Student,
   StudentAttendanceRecord,
@@ -343,8 +345,31 @@ export async function uploadStudyResource(
   }
 
   const path = `${user.id}/${crypto.randomUUID()}-${input.fileName}`;
-  const { error: uploadError } = await supabase.storage.from('study-resources').upload(path, file);
-  if (uploadError) throw new ApiError(uploadError.message);
+  const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+  if (sessionError) throw new ApiError(sessionError.message);
+  if (!session) throw new ApiError('Sign in before uploading study resources.', 401);
+
+  await new Promise<void>((resolve, reject) => {
+    const upload = new tus.Upload(file, {
+      endpoint: `${import.meta.env.VITE_SUPABASE_URL.replace(/\/$/, '')}/storage/v1/upload/resumable`,
+      headers: {
+        authorization: `Bearer ${session.access_token}`,
+        apikey: import.meta.env.VITE_SUPABASE_ANON_KEY,
+      },
+      metadata: {
+        bucketName: 'study-resources',
+        objectName: path,
+        contentType: input.mimeType,
+        cacheControl: '3600',
+      },
+      chunkSize: 6 * 1024 * 1024,
+      retryDelays: [0, 1000, 3000, 5000, 10000],
+      removeFingerprintOnSuccess: true,
+      onError: (error) => reject(new ApiError(error.message)),
+      onSuccess: () => resolve(),
+    });
+    upload.start();
+  });
 
   const { data, error } = await supabase.from('study_resources').insert({
     title: input.title,
@@ -426,6 +451,22 @@ export async function deleteStudyResource(id: number): Promise<void> {
 }
 
 // ---------- attendance ----------
+
+export async function getLinkedAttendanceStudent(): Promise<AttendanceStudentIdentity | null> {
+  const user = await verifiedCurrentUser();
+  const { data, error } = await supabase
+    .from('attendance_students')
+    .select('id,student_number,full_name')
+    .eq('auth_user_id', user.id)
+    .maybeSingle();
+  if (error) throw new ApiError(error.message);
+  if (!data) return null;
+  return {
+    id: data.id,
+    studentNumber: data.student_number,
+    fullName: data.full_name,
+  };
+}
 
 export async function getAttendanceAccess(): Promise<AttendanceAccess> {
 const { data: { user }, error: authError } = await supabase.auth.getUser();

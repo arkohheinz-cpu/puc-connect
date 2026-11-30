@@ -1,16 +1,7 @@
-import { Pencil, Trash2 } from 'lucide-react';
 import { Link } from 'wouter';
 import type { Student } from '../types';
 
-export function StudentCard({
-  student,
-  onDelete,
-  deleting = false,
-}: {
-  student: Student;
-  onDelete?: (id: Student['id']) => void;
-  deleting?: boolean;
-}) {
+export function StudentCard({ student }: { student: Student }) {
   const initials = student.name
     .split(/\s+/)
     .slice(0, 2)
@@ -41,23 +32,6 @@ export function StudentCard({
           </div>
         </div>
       </Link>
-      {student.isOwnedByCurrentUser && onDelete && (
-        <div className="student-card-actions" aria-label="Your profile actions">
-          <Link href={`/edit/${student.id}`} className="button button-outline">
-            <Pencil size={15} aria-hidden="true" />
-            Edit
-          </Link>
-          <button
-            className="button button-danger"
-            type="button"
-            disabled={deleting}
-            onClick={() => onDelete(student.id)}
-          >
-            <Trash2 size={15} aria-hidden="true" />
-            {deleting ? 'Deleting…' : 'Delete'}
-          </button>
-        </div>
-      )}
     </article>
   );
 }

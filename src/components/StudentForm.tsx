@@ -1,7 +1,7 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
-import { listDepartments, listPrograms } from '../api';
+import { getLinkedAttendanceStudent, linkAttendanceStudent, listDepartments, listPrograms } from '../api';
 import type { Student, StudentInput } from '../types';
 
 type FormValues = StudentInput & { photoFile: File | null };
@@ -68,11 +68,17 @@ export function StudentForm({
   pending: boolean;
   onSubmit: (data: StudentInput) => Promise<void>;
 }) {
+  const queryClient = useQueryClient();
   const [values, setValues] = useState<FormValues>(() => (
     student ? toFormValues(student) : { ...emptyValues, email: accountEmail }
   ));
+  const [studentNumber, setStudentNumber] = useState('');
   const [preview, setPreview] = useState<string>(values.photoUrl ?? '');
   const [photoError, setPhotoError] = useState('');
+  const linkedAttendanceStudent = useQuery({
+    queryKey: ['linked-attendance-student'],
+    queryFn: getLinkedAttendanceStudent,
+  });
   const { data: departments = [], error: departmentsError } = useQuery({
     queryKey: ['departments'],
     queryFn: listDepartments,
@@ -83,7 +89,11 @@ export function StudentForm({
     enabled: departments.includes(values.department),
   });
 
-  
+  useEffect(() => {
+    if (linkedAttendanceStudent.data?.studentNumber) {
+      setStudentNumber(linkedAttendanceStudent.data.studentNumber);
+    }
+  }, [linkedAttendanceStudent.data?.studentNumber]);
 
   useEffect(() => {
     if (!preview.startsWith('blob:')) return;
@@ -102,6 +112,14 @@ export function StudentForm({
       const photoUrl = values.photoFile
         ? await readPhoto(values.photoFile)
         : values.photoUrl;
+      const trimmedStudentNumber = studentNumber.trim();
+      if (
+        trimmedStudentNumber &&
+        trimmedStudentNumber.toUpperCase() !== linkedAttendanceStudent.data?.studentNumber.toUpperCase()
+      ) {
+        await linkAttendanceStudent(trimmedStudentNumber);
+        await queryClient.invalidateQueries({ queryKey: ['linked-attendance-student'] });
+      }
       await onSubmit({
         name: values.name.trim(),
         email: values.email?.trim() ?? '',
@@ -210,6 +228,27 @@ export function StudentForm({
               <option value="Postgraduate">Postgraduate</option>
               <option value="Alumni">Alumni</option>
             </select>
+          </label>
+          <label className="field">
+            <span>{linkedAttendanceStudent.data ? 'Verified student ID' : 'Student ID (optional)'}</span>
+            <input
+              autoComplete="off"
+              maxLength={80}
+              readOnly={Boolean(linkedAttendanceStudent.data)}
+              value={studentNumber}
+              onChange={(event) => setStudentNumber(event.target.value)}
+              placeholder="Enter your official student number"
+            />
+            <span className="field-hint">
+              {linkedAttendanceStudent.data
+                ? 'Verified against the university roster and linked to your account. It is not shown publicly.'
+                : 'If provided, it must match an active roster record and your verified account email. It is not shown publicly.'}
+            </span>
+            {linkedAttendanceStudent.error && (
+              <span className="field-error" role="alert">
+                Could not check your linked student ID: {linkedAttendanceStudent.error.message}
+              </span>
+            )}
           </label>
         </div>
       </section>

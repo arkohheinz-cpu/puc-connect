@@ -34,6 +34,7 @@ import {
 } from '../api';
 import type { AttendanceRosterEntry } from '../types';
 import { parseAttendanceRosterCsv } from '../lib/attendanceCsv';
+import './Attendance.css';
 
 const PAGE_SIZE = 50;
 const MAX_ROSTER_CSV_BYTES = 20 * 1024 * 1024;
@@ -59,8 +60,28 @@ function isAttendanceStaff(roleNames: string[]): boolean {
   return roleNames.some((role) => ['platform_admin', 'attendance_admin', 'lecturer', 'auditor'].includes(role));
 }
 
+const LINKED_STUDENT_TAIL_STORAGE_KEY = 'pu-circle-attendance-student-tail';
+
+function readStoredStudentTail(): { tail: string | null; warning: string } {
+  try {
+    const tail = window.localStorage.getItem(LINKED_STUDENT_TAIL_STORAGE_KEY);
+    return {
+      tail: tail && /^\d{3}$/.test(tail) ? tail : null,
+      warning: '',
+    };
+  } catch {
+    return {
+      tail: null,
+      warning: 'This browser could not access local storage, so you may need to link your record again next time.',
+    };
+  }
+}
+
 export default function Attendance() {
   const queryClient = useQueryClient();
+  const [storedStudentLink] = useState(readStoredStudentTail);
+  const [linkedStudentTail, setLinkedStudentTail] = useState(storedStudentLink.tail);
+  const [storageWarning, setStorageWarning] = useState(storedStudentLink.warning);
   const [selectedSessionId, setSelectedSessionId] = useState('');
   const [page, setPage] = useState(0);
   const [rosterSearchInput, setRosterSearchInput] = useState('');
@@ -69,6 +90,7 @@ export default function Attendance() {
   const [rosterRows, setRosterRows] = useState<Record<string, string>[]>([]);
   const [replaceMissing, setReplaceMissing] = useState(false);
   const [studentNumber, setStudentNumber] = useState('');
+  const [linkError, setLinkError] = useState('');
   const [excusingStudentId, setExcusingStudentId] = useState('');
   const [excuseReason, setExcuseReason] = useState('');
   const [sessionTitle, setSessionTitle] = useState('');
@@ -155,12 +177,21 @@ export default function Attendance() {
 
   const linkStudent = useMutation({
     mutationFn: linkAttendanceStudent,
-    onSuccess: async () => {
+    onSuccess: async (_result, number) => {
       toast.success('Your verified university identity is linked.');
+      const tail = number.slice(-3);
+      setLinkedStudentTail(tail);
       setStudentNumber('');
+      setLinkError('');
+      try {
+        window.localStorage.setItem(LINKED_STUDENT_TAIL_STORAGE_KEY, tail);
+        setStorageWarning('');
+      } catch {
+        setStorageWarning('Your record is linked for this visit, but this browser could not save the sign-in reminder.');
+      }
       await queryClient.invalidateQueries({ queryKey: ['attendance-access'] });
     },
-    onError: (error) => toast.error(error instanceof Error ? error.message : 'Could not link your student record.'),
+    onError: (error) => setLinkError(error instanceof Error ? error.message : 'Could not link your student record.'),
   });
 
   const createSession = useMutation({
@@ -342,26 +373,36 @@ export default function Attendance() {
   }
 
   if (access.isLoading) {
-    return <section className="content-section resources-section"><p className="muted-message">Loading attendance…</p></section>;
+    return (
+      <div className="attendance-view">
+        <section className="attendance-page attendance-state" aria-busy="true">
+          <p>Loading attendance…</p>
+        </section>
+      </div>
+    );
   }
 
   if (access.error) {
     return (
-      <section className="content-section resources-section">
-        <div className="page-heading">
-          <span className="eyebrow">Academic tools</span>
-          <h1>Attendance</h1>
-          <p>Secure attendance management for Registrar rosters and external attendance events.</p>
-        </div>
-        <div className="attendance-alert" role="alert">
-          <CircleAlert aria-hidden="true" />
-          <div>
-            <strong>Attendance setup is not available yet.</strong>
-            <p>{access.error instanceof Error ? access.error.message : 'Could not load attendance permissions.'}</p>
-            <p>Apply the Supabase attendance migrations and assign the initial attendance administrator before using this page.</p>
+      <div className="attendance-view">
+        <section className="attendance-page">
+          <div className="page-heading attendance-heading">
+            <div>
+              <span className="eyebrow">PU Circle · Academic tools</span>
+              <h1>Attendance</h1>
+              <p>Secure attendance management for Registrar rosters and external attendance events.</p>
+            </div>
           </div>
-        </div>
-      </section>
+          <div className="attendance-alert" role="alert">
+            <CircleAlert aria-hidden="true" />
+            <div>
+              <strong>Attendance setup is not available yet.</strong>
+              <p>{access.error instanceof Error ? access.error.message : 'Could not load attendance permissions.'}</p>
+              <p>Apply the Supabase attendance migrations and assign the initial attendance administrator before using this page.</p>
+            </div>
+          </div>
+        </section>
+      </div>
     );
   }
 
@@ -369,10 +410,11 @@ export default function Attendance() {
   const totalPages = Math.max(1, Math.ceil((roster.data?.total ?? 0) / PAGE_SIZE));
 
   return (
-    <section className="content-section resources-section attendance-page">
+    <div className="attendance-view">
+    <section className="attendance-page">
       <div className="page-heading attendance-heading">
         <div>
-          <span className="eyebrow">Academic tools</span>
+          <span className="eyebrow">PU Circle · Academic tools</span>
           <h1>Attendance</h1>
           <p>Registrar-backed class rosters, auditable attendance, and external event reconciliation.</p>
         </div>
@@ -800,5 +842,6 @@ export default function Attendance() {
         </section>
       )}
     </section>
+    </div>
   );
 }

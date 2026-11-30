@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, BriefcaseBusiness, Mail, MessageCircle, Pencil, Phone } from 'lucide-react';
+import { ArrowLeft, BriefcaseBusiness, Mail, MessageCircle, Pencil, Phone, ShieldCheck } from 'lucide-react';
 import { Link, useParams } from 'wouter';
-import { getStudent } from '../api';
+import { getLinkedAttendanceStudent, getStudent } from '../api';
 
 export default function Profile() {
   const { id: idParam } = useParams<{ id: string }>();
@@ -10,6 +10,11 @@ export default function Profile() {
     queryKey: ['student', id],
     queryFn: () => getStudent(id),
     enabled: Boolean(id),
+  });
+  const linkedAttendanceStudent = useQuery({
+    queryKey: ['linked-attendance-student'],
+    queryFn: getLinkedAttendanceStudent,
+    enabled: Boolean(student?.isOwnedByCurrentUser),
   });
 
   if (isLoading) return <p className="content-section muted-message">Loading profile…</p>;
@@ -50,6 +55,17 @@ export default function Profile() {
             <span>{student.year}</span>
             <span>{student.department}</span>
           </div>
+          {student.isOwnedByCurrentUser && linkedAttendanceStudent.data && (
+            <p className="profile-student-id">
+              <ShieldCheck size={17} aria-hidden="true" />
+              <span>Verified student ID: <strong>{linkedAttendanceStudent.data.studentNumber}</strong> · Not shown publicly</span>
+            </p>
+          )}
+          {student.isOwnedByCurrentUser && linkedAttendanceStudent.error && (
+            <p className="field-error" role="alert">
+              Could not load your verified student ID: {linkedAttendanceStudent.error.message}
+            </p>
+          )}
           {student.bio && (
             <section className="profile-bio">
               <h2>About</h2>
