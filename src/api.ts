@@ -1,4 +1,5 @@
 import supabase  from './supabase';
+import { mapPortalRoleRows } from './lib/portalRole';
 import type {
   AttendanceAccess,
   AttendanceException,
@@ -9,8 +10,15 @@ import type {
   AttendanceRosterEntry,
   AttendanceSection,
   AttendanceSession,
+  AttendanceStatus,
   AttendanceStudentIdentity,
+  CourseAnnouncement,
+  CourseClassStatus,
+  CourseLiveUpdate,
+  CourseRepCandidate,
+  CourseTimetableEntry,
   AuthSession,
+  DashboardAttendanceRecord,
   Student,
   StudentAttendanceRecord,
   StudentInput,
@@ -30,7 +38,7 @@ export class ApiError extends Error {
   }
 }
 
-function generateUUID(): string {
+export function generateUUID(): string {
   const cryptoApi = globalThis.crypto;
   if (typeof cryptoApi?.randomUUID === 'function') return cryptoApi.randomUUID();
 
@@ -105,6 +113,18 @@ async function currentUserId() {
   return data.session?.user?.id ?? null;
 }
 
+async function getPortalRole(userId: string): Promise<{
+  role: 'super_admin' | 'admin' | 'course_rep' | 'student';
+  classAssigned: string | null;
+}> {
+  const { data, error } = await supabase
+    .from('attendance_roles')
+    .select('role,class_assigned')
+    .eq('user_id', userId);
+  if (error) throw new ApiError(`Could not load account role: ${error.message}`);
+  return mapPortalRoleRows(data);
+}
+
 async function verifiedCurrentUser() {
   const { data, error } = await supabase.auth.getUser();
   if (error) throw new ApiError(error.message, 401);
@@ -120,14 +140,17 @@ async function mapAuthSession(session: Awaited<ReturnType<typeof supabase.auth.g
   const user = session?.user;
   if (!user) return { user: null, csrfToken: '' };
 
-  const { data: student } = await supabase
-    .from('students')
-    .select('id')
-    .eq('user_id', user.id)
-    .order('created_at', { ascending: false })
-    .order('id', { ascending: false })
-    .limit(1)
-    .maybeSingle();
+  const [{ data: student }, role] = await Promise.all([
+    supabase
+      .from('students')
+      .select('id')
+      .eq('user_id', user.id)
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+    getPortalRole(user.id),
+  ]);
 
   return {
     user: {
@@ -136,6 +159,8 @@ async function mapAuthSession(session: Awaited<ReturnType<typeof supabase.auth.g
       studentId: typeof student?.id === 'string' || typeof student?.id === 'number'
         ? student.id
         : null,
+      role: role.role,
+      classAssigned: role.classAssigned,
     },
     csrfToken: session.access_token,
   };
@@ -352,7 +377,7 @@ export async function getStudyResource(id: string): Promise<StudyResource> {
 }
 
 export async function createStudyResource(input: StudyResourceInput): Promise<StudyResource> {
-  const user = await requireStudentUser();
+  const user = await requireAdminUser();
   const { data, error } = await supabase.from('study_resources').insert({
     title: input.title,
     program: input.program,
@@ -370,7 +395,7 @@ export async function uploadStudyResource(
   input: StudyResourceUploadInput,
   file: File,
 ): Promise<StudyResource> {
-  const user = await requireStudentUser();
+  const user = await requireAdminUser();
   const clipSeconds = (value: string | undefined): number | null => {
     if (!value) return null;
     const match = /^(\d{1,6}):([0-5]\d):([0-5]\d)$/.exec(value);
@@ -427,19 +452,12 @@ export async function uploadStudyResource(
   return mapResource(data, user?.id);
 }
 
-async function requireStudentUser() {
+async function requireAdminUser() {
   const user = await verifiedCurrentUser();
-
-  const { data: student, error: studentError } = await supabase
-    .from('students')
-    .select('id')
-    .eq('user_id', user.id)
-    .order('created_at', { ascending: false })
-    .order('id', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (studentError) throw new ApiError(studentError.message);
-  if (!student) throw new ApiError('Create your student profile before sharing study resources.', 403);
+  const { role } = await getPortalRole(user.id);
+  if (role !== 'admin' && role !== 'super_admin') {
+    throw new ApiError('Only administrators can publish announcements.', 403);
+  }
   return user;
 }
 
@@ -470,34 +488,35 @@ export async function studyResourceFileExists(filePath: string): Promise<boolean
   return (data ?? []).some((file) => file.name === fileName);
 }
 
-async function deleteStudyResourceRow(id: string, userId: string): Promise<boolean> {
+export async function deleteStudyResourceRecord(id: string): Promise<void> {
+  await requireAdminUser();
   const { data, error } = await supabase
     .from('study_resources')
     .delete()
     .eq('id', id)
-    .eq('user_id', userId)
     .select('id')
     .maybeSingle();
   if (error) throw new ApiError(error.message);
-  return Boolean(data);
-}
-
-export async function deleteStudyResourceRecord(id: string): Promise<void> {
-  const user = await verifiedCurrentUser();
-  const deleted = await deleteStudyResourceRow(id, user.id);
-  if (!deleted) throw new ApiError('You can only remove resources you shared.', 404);
+  if (!data) throw new ApiError('The resource could not be found or removed.', 404);
 }
 
 export async function deleteStudyResource(id: string): Promise<void> {
   const user = await verifiedCurrentUser();
+  const role = (await getPortalRole(user.id)).role;
+  const isAdmin = role === 'admin' || role === 'super_admin';
   const { data: resource, error: readError } = await supabase
     .from('study_resources')
-    .select('file_path,user_id')
+    .select('file_path,user_id,kind')
     .eq('id', id)
-    .eq('user_id', user.id)
     .maybeSingle();
   if (readError) throw new ApiError(readError.message);
-  if (!resource) throw new ApiError('You can only remove resources you shared.', 404);
+  if (!resource) throw new ApiError('The resource could not be found or you do not have permission to remove it.', 404);
+  if (!isAdmin) {
+    throw new ApiError(
+      'Only administrators can remove study resources.',
+      403,
+    );
+  }
 
   if (typeof resource.file_path === 'string' && resource.file_path) {
     const { error: storageError } = await supabase.storage
@@ -508,7 +527,13 @@ export async function deleteStudyResource(id: string): Promise<void> {
     }
   }
 
-  const deleted = await deleteStudyResourceRow(id, user.id);
+  const { data: deleted, error: deleteError } = await supabase
+    .from('study_resources')
+    .delete()
+    .eq('id', id)
+    .select('id')
+    .maybeSingle();
+  if (deleteError) throw new ApiError(deleteError.message);
   if (!deleted) throw new ApiError('The resource was not deleted. Refresh and try again.', 409);
 }
 
@@ -536,7 +561,7 @@ if (authError) throw new ApiError(authError.message, authError.status);
 if (!user) throw new ApiError('Sign in to view attendance.', 401);
 
 const [{ data: roleRows, error: roleError }, { data: student, error: studentError }] = await Promise.all([
-  supabase.from('attendance_roles').select('role').eq('user_id', user.id),
+  supabase.from('attendance_roles').select('role,class_assigned').eq('user_id', user.id),
   supabase.from('attendance_students')
     .select('id,student_number,full_name')
     .eq('auth_user_id', user.id)
@@ -545,7 +570,7 @@ const [{ data: roleRows, error: roleError }, { data: student, error: studentErro
 if (roleError) throw new ApiError(roleError.message);
 if (studentError) throw new ApiError(studentError.message);
 
-const validRoles: AttendanceRole[] = ['platform_admin', 'attendance_admin', 'lecturer', 'auditor'];
+const validRoles: AttendanceRole[] = ['platform_admin', 'attendance_admin', 'lecturer', 'auditor', 'course_rep'];
 return {
   roles: (roleRows ?? [])
     .map((row: { role: string }) => row.role)
@@ -555,6 +580,7 @@ return {
     studentNumber: student.student_number,
     fullName: student.full_name,
   } : null,
+  classAssigned: roleRows?.find((row: { role: string }) => row.role === 'course_rep')?.class_assigned ?? null,
 };
 }
 
@@ -629,6 +655,236 @@ export async function listAcademicCalendarEvents(from: string, to: string): Prom
   }));
 }
 
+function accraDateKey(date = new Date()): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Accra',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const part = (type: string) => parts.find((item) => item.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+}
+
+export async function listCourseAnnouncements(classAssigned?: string): Promise<CourseAnnouncement[]> {
+  let query = supabase
+    .from('course_announcements')
+    .select('id,class_assigned,title,body,created_at,created_by')
+    .order('created_at', { ascending: false })
+    .limit(100);
+  if (classAssigned) query = query.eq('class_assigned', classAssigned);
+  const { data, error } = await query;
+  if (error) throw new ApiError(error.message);
+  return (data ?? []).map((row: any) => ({
+    id: row.id,
+    classAssigned: row.class_assigned,
+    title: row.title,
+    body: row.body,
+    createdAt: row.created_at,
+    createdBy: row.created_by,
+  }));
+}
+
+export async function createCourseAnnouncement(input: {
+  classAssigned: string;
+  title: string;
+  body: string;
+}): Promise<void> {
+  const user = await verifiedCurrentUser();
+  const { error } = await supabase.from('course_announcements').insert({
+    class_assigned: input.classAssigned,
+    title: input.title.trim(),
+    body: input.body.trim(),
+    created_by: user.id,
+  });
+  if (error) throw new ApiError(error.message);
+}
+
+export async function listCourseClassStatuses(classAssigned?: string): Promise<CourseClassStatus[]> {
+  let query = supabase
+    .from('course_class_status')
+    .select('id,class_assigned,status,for_date,updated_at')
+    .eq('for_date', accraDateKey())
+    .order('updated_at', { ascending: false });
+  if (classAssigned) query = query.eq('class_assigned', classAssigned);
+  const { data, error } = await query;
+  if (error) throw new ApiError(error.message);
+  return (data ?? []).map((row: any) => ({
+    id: row.id,
+    classAssigned: row.class_assigned,
+    status: row.status,
+    forDate: row.for_date,
+    updatedAt: row.updated_at,
+  }));
+}
+
+export async function setCourseClassStatus(input: {
+  classAssigned: string;
+  status: CourseClassStatus['status'];
+}): Promise<void> {
+  const user = await verifiedCurrentUser();
+  const { error } = await supabase.from('course_class_status').upsert({
+    class_assigned: input.classAssigned,
+    for_date: accraDateKey(),
+    status: input.status,
+    updated_by: user.id,
+    updated_at: new Date().toISOString(),
+  }, { onConflict: 'class_assigned,for_date' });
+  if (error) throw new ApiError(error.message);
+}
+
+export async function listCourseTimetable(classAssigned?: string): Promise<CourseTimetableEntry[]> {
+  let query = supabase
+    .from('course_timetable')
+    .select('id,class_assigned,subject,weekday,starts_at,ends_at,venue,lecturer')
+    .order('weekday')
+    .order('starts_at');
+  if (classAssigned) query = query.eq('class_assigned', classAssigned);
+  const { data, error } = await query;
+  if (error) throw new ApiError(error.message);
+  return (data ?? []).map((row: any) => ({
+    id: row.id,
+    classAssigned: row.class_assigned,
+    subject: row.subject,
+    weekday: row.weekday,
+    startsAt: row.starts_at,
+    endsAt: row.ends_at,
+    venue: row.venue,
+    lecturer: row.lecturer,
+  }));
+}
+
+export async function saveCourseTimetableEntry(input: Omit<CourseTimetableEntry, 'id'> & { id?: string }): Promise<void> {
+  const user = await verifiedCurrentUser();
+  const values = {
+    class_assigned: input.classAssigned,
+    subject: input.subject.trim(),
+    weekday: input.weekday,
+    starts_at: input.startsAt,
+    ends_at: input.endsAt,
+    venue: input.venue.trim(),
+    lecturer: input.lecturer.trim(),
+    updated_by: user.id,
+    updated_at: new Date().toISOString(),
+  };
+  if (input.id) {
+    const { data, error } = await supabase
+      .from('course_timetable')
+      .update(values)
+      .eq('id', input.id)
+      .select('id')
+      .maybeSingle();
+    if (error) throw new ApiError(error.message);
+    if (!data) throw new ApiError('The timetable entry was not updated; it may be outside your assigned class.', 403);
+    return;
+  }
+  const { error } = await supabase
+    .from('course_timetable')
+    .insert({ ...values, created_by: user.id });
+  if (error) throw new ApiError(error.message);
+}
+
+export async function deleteCourseTimetableEntry(id: string): Promise<void> {
+  const { data, error } = await supabase
+    .from('course_timetable')
+    .delete()
+    .eq('id', id)
+    .select('id')
+    .maybeSingle();
+  if (error) throw new ApiError(error.message);
+  if (!data) throw new ApiError('The timetable entry was not removed; it may no longer be available.', 404);
+}
+
+export async function listCourseLiveUpdates(classAssigned?: string): Promise<CourseLiveUpdate[]> {
+  let query = supabase
+    .from('course_live_updates')
+    .select('id,class_assigned,message,created_at,created_by')
+    .gte('created_at', new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString())
+    .order('created_at', { ascending: false })
+    .limit(100);
+  if (classAssigned) query = query.eq('class_assigned', classAssigned);
+  const { data, error } = await query;
+  if (error) throw new ApiError(error.message);
+  return (data ?? []).map((row: any) => ({
+    id: row.id,
+    classAssigned: row.class_assigned,
+    message: row.message,
+    createdAt: row.created_at,
+    createdBy: row.created_by,
+  }));
+}
+
+export async function createCourseLiveUpdate(input: {
+  classAssigned: string;
+  message: string;
+}): Promise<void> {
+  const user = await verifiedCurrentUser();
+  const { error } = await supabase.from('course_live_updates').insert({
+    class_assigned: input.classAssigned,
+    message: input.message.trim(),
+    created_by: user.id,
+  });
+  if (error) throw new ApiError(error.message);
+}
+
+export async function listCourseRepCandidates(): Promise<CourseRepCandidate[]> {
+  const [{ data: students, error: studentsError }, { data: assignments, error: assignmentsError }] = await Promise.all([
+    supabase
+      .from('attendance_students')
+      .select('auth_user_id,student_number,full_name,email')
+      .not('auth_user_id', 'is', null)
+      .eq('is_active', true)
+      .order('full_name')
+      .limit(1000),
+    supabase.from('attendance_roles').select('user_id,class_assigned').eq('role', 'course_rep'),
+  ]);
+  if (studentsError) throw new ApiError(studentsError.message);
+  if (assignmentsError) throw new ApiError(assignmentsError.message);
+  const classByUser = new Map((assignments ?? []).map((row: any) => [row.user_id, row.class_assigned]));
+  return (students ?? []).map((row: any) => ({
+    userId: row.auth_user_id,
+    studentNumber: row.student_number,
+    fullName: row.full_name,
+    email: row.email,
+    classAssigned: classByUser.get(row.auth_user_id) ?? null,
+  }));
+}
+
+export async function listCourseRepClassOptions(): Promise<string[]> {
+  const [sections, { data: students, error }] = await Promise.all([
+    listAttendanceSections(),
+    supabase.from('attendance_students').select('year').eq('is_active', true).not('year', 'is', null).limit(2000),
+  ]);
+  if (error) throw new ApiError(error.message);
+  const classes = new Set([
+    ...sections.flatMap((section) => [section.sectionCode, section.courseCode]),
+    ...(students ?? []).map((row: { year: string | null }) => row.year ?? ''),
+  ]);
+  return [...classes]
+    .map((value) => value.trim())
+    .filter(Boolean)
+    .sort((left, right) => left.localeCompare(right));
+}
+
+export async function listCourseClassSections(classAssigned: string): Promise<AttendanceSection[]> {
+  const { data: ids, error: idsError } = await supabase.rpc('list_course_class_section_ids', {
+    p_class_assigned: classAssigned,
+  });
+  if (idsError) throw new ApiError(idsError.message);
+  if (!ids?.length) return [];
+  const sections = await listAttendanceSections();
+  const sectionIds = new Set(ids as string[]);
+  return sections.filter((section) => sectionIds.has(section.id));
+}
+
+export async function assignCourseRep(userId: string, classAssigned: string): Promise<void> {
+  const { error } = await supabase.rpc('assign_course_rep', {
+    p_user_id: userId,
+    p_class_assigned: classAssigned,
+  });
+  if (error) throw new ApiError(error.message);
+}
+
 export async function createAcademicCalendarEvent(input: {
   title: string;
   eventType: AcademicCalendarEventType;
@@ -670,12 +926,19 @@ export async function deleteAcademicCalendarEvent(id: string): Promise<void> {
   if (!data) throw new ApiError('The event was not deleted; it may no longer be available.', 404);
 }
 
-export async function listAttendanceSessions(): Promise<AttendanceSession[]> {
-  const { data, error } = await supabase
+export async function listAttendanceSessions(from?: string, to?: string): Promise<AttendanceSession[]> {
+  if (Boolean(from) !== Boolean(to)) {
+    throw new ApiError('Provide both date bounds when listing attendance sessions.');
+  }
+
+  let query = supabase
     .from('attendance_sessions')
     .select('id,section_id,title,starts_at,ends_at,status,source_system,external_session_id,section:attendance_sections(section_code,course:attendance_courses(course_code,title),term:attendance_terms(term_code))')
-    .order('starts_at', { ascending: false })
-    .limit(100);
+    .order('starts_at', { ascending: Boolean(from) })
+    .limit(from ? 300 : 100);
+  if (from && to) query = query.gte('starts_at', from).lt('starts_at', to);
+
+  const { data, error } = await query;
   if (error) throw new ApiError(error.message);
   return (data ?? []).map((row: any) => ({
     id: row.id,
@@ -811,12 +1074,46 @@ export async function importAttendanceRoster(input: {
   rows: Record<string, string>[];
   replaceSections: boolean;
 }): Promise<{ receivedCount: number; studentRowsUpserted: number; enrollmentsUpserted: number }> {
+  const gendersByStudent = new Map<string, 'male' | 'female' | 'other' | 'prefer_not_to_say'>();
+  for (const row of input.rows) {
+    const studentNumber = row.student_number?.trim().toUpperCase();
+    const suppliedGender = (row.gender || row.sex || '').trim().toLowerCase();
+    if (!suppliedGender) continue;
+    if (!studentNumber) throw new ApiError('A roster row with a gender value is missing its student number.');
+    const gender = suppliedGender === 'male' || suppliedGender === 'm'
+      ? 'male'
+      : suppliedGender === 'female' || suppliedGender === 'f'
+        ? 'female'
+        : suppliedGender === 'other'
+          ? 'other'
+          : suppliedGender === 'prefer not to say' || suppliedGender === 'prefer_not_to_say'
+            ? 'prefer_not_to_say'
+            : null;
+    if (!gender) {
+      throw new ApiError(`Unsupported gender value "${row.gender || row.sex}" for student ${studentNumber}.`);
+    }
+
+    const previousGender = gendersByStudent.get(studentNumber);
+    if (previousGender && previousGender !== gender) {
+      throw new ApiError(`The roster contains conflicting gender values for student ${studentNumber}.`);
+    }
+    gendersByStudent.set(studentNumber, gender);
+  }
+
   const { data, error } = await supabase.rpc('import_attendance_roster', {
     p_rows: input.rows,
     p_replace_sections: input.replaceSections,
     p_source_system: 'registrar',
   });
   if (error) throw new ApiError(error.message);
+  if (gendersByStudent.size > 0) {
+    const { error: genderError } = await supabase.rpc('sync_attendance_student_genders', {
+      p_rows: [...gendersByStudent].map(([student_number, gender]) => ({ student_number, gender })),
+    });
+    if (genderError) {
+      throw new ApiError(`Roster imported, but gender details could not be saved: ${genderError.message}`);
+    }
+  }
   return {
     receivedCount: Number(data?.receivedCount ?? 0),
     studentRowsUpserted: Number(data?.studentRowsUpserted ?? 0),
@@ -845,6 +1142,43 @@ export async function getStudentAttendanceRecords(studentId: string): Promise<St
     courseTitle: row.session?.section?.course?.title ?? '',
     termCode: row.session?.section?.term?.term_code ?? '',
   }));
+}
+
+export async function listDashboardAttendanceRecords(
+  from: string,
+  to: string,
+): Promise<DashboardAttendanceRecord[]> {
+  const pageSize = 1000;
+  const records: DashboardAttendanceRecord[] = [];
+  let offset = 0;
+
+  while (true) {
+    const { data, error } = await supabase
+      .from('attendance_records')
+      .select('student_id,status,session:attendance_sessions!inner(starts_at),student:attendance_students!inner(gender,year,program,department)')
+      .gte('session.starts_at', from)
+      .lt('session.starts_at', to)
+      .order('id', { ascending: true })
+      .range(offset, offset + pageSize - 1);
+    if (error) throw new ApiError(error.message);
+
+    const page = data ?? [];
+    records.push(...page.map((row: any) => ({
+      status: row.status as AttendanceStatus,
+      startsAt: row.session.starts_at,
+      studentId: row.student_id,
+      gender: row.student.gender === 'male' || row.student.gender === 'female'
+        || row.student.gender === 'other' || row.student.gender === 'prefer_not_to_say'
+        ? row.student.gender
+        : null,
+      year: row.student.year ?? null,
+      program: row.student.program ?? null,
+      department: row.student.department ?? null,
+    })));
+
+    if (page.length < pageSize) return records;
+    offset += pageSize;
+  }
 }
 
 export async function assignAttendanceInstructor(sectionId: string, email: string): Promise<void> {

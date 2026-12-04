@@ -90,7 +90,7 @@ function statusLabel(status: AttendanceRosterEntry['status']): string {
 }
 
 function isAttendanceStaff(roleNames: string[]): boolean {
-  return roleNames.some((role) => ['platform_admin', 'attendance_admin', 'lecturer', 'auditor'].includes(role));
+  return roleNames.some((role) => ['platform_admin', 'attendance_admin', 'lecturer', 'auditor', 'course_rep'].includes(role));
 }
 
 const LINKED_STUDENT_TAIL_STORAGE_KEY = 'pu-circle-attendance-student-tail';
@@ -152,9 +152,10 @@ export default function Attendance() {
   });
   const roles = access.data?.roles ?? [];
   const isStaff = isAttendanceStaff(roles);
-  const canManage = roles.some((role) => ['platform_admin', 'attendance_admin', 'lecturer'].includes(role));
+  const canManage = roles.some((role) => ['platform_admin', 'attendance_admin', 'lecturer', 'course_rep'].includes(role));
   const canReviewSessions = canManage || roles.includes('auditor');
   const canAdminister = roles.some((role) => ['platform_admin', 'attendance_admin'].includes(role));
+  const canManageUsers = roles.includes('platform_admin');
 
   const sections = useQuery({
     queryKey: ['attendance-sections'],
@@ -163,7 +164,7 @@ export default function Attendance() {
   });
   const sessions = useQuery({
     queryKey: ['attendance-sessions'],
-    queryFn: listAttendanceSessions,
+    queryFn: () => listAttendanceSessions(),
     enabled: isStaff,
   });
   const exceptions = useQuery({
@@ -607,7 +608,7 @@ export default function Attendance() {
       )}
       {storageWarning && <p className="attendance-storage-warning" role="status">{storageWarning}</p>}
 
-      {activeTab === 'courses' && canAdminister && (
+      {activeTab === 'courses' && canManageUsers && (
         <section className="attendance-panel">
           <div className="attendance-panel-heading">
             <Upload size={20} aria-hidden="true" />
@@ -628,7 +629,7 @@ export default function Attendance() {
                   void onRosterFileChange(file);
                 }}
               />
-              <span className="field-hint">Required columns: student_number, student_name, course_code, section_code, term_code. Optional: student_email, course_title, term_title, term_start, term_end, program, department, year, external_section_id.</span>
+              <span className="field-hint">Required columns: student_number, student_name, course_code, section_code, term_code. Optional: student_email, course_title, term_title, term_start, term_end, program, department, year, gender, external_section_id.</span>
             </label>
             {rosterFileName && (
               <div className="attendance-preview">
@@ -702,7 +703,7 @@ export default function Attendance() {
         </section>
       )}
 
-      {activeTab === 'courses' && canAdminister && (
+      {activeTab === 'courses' && canManageUsers && (
         <section className="attendance-panel">
           <div className="attendance-panel-heading">
             <Users size={20} aria-hidden="true" />

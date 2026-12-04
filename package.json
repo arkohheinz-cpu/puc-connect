@@ -7,7 +7,7 @@
     "dev": "vite --host 0.0.0.0",
     "dev:web": "vite --host 0.0.0.0",
     "build": "tsc --noEmit && vite build",
-    "test": "tsx --test tests/attendanceCsv.test.ts",
+    "test": "tsx --test tests/attendanceCsv.test.ts tests/dashboardAttendance.test.ts tests/portalRole.test.ts",
     "preview": "vite preview --host 0.0.0.0",
     "legacy:api": "tsx watch server/index.ts"
   },
@@ -19,6 +19,7 @@
     "nodemailer": "^10.6.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
+    "recharts": "^3.11.3",
     "sonner": "^1.7.1",
     "sql.js": "^1.13.0",
     "wouter": "^3.3.5"

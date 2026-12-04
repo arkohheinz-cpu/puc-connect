@@ -1,36 +1,39 @@
 .app-shell:has(.attendance-view) {
-  --attendance-bg: #f3f5f2;
+  --attendance-bg: var(--light-bg);
   --attendance-surface: #ffffff;
-  --attendance-text: #1f2328;
-  --attendance-muted: #546b73;
-  --attendance-border: #e1e5df;
-  --attendance-accent: #6a4a7c;
+  --attendance-text: #30283a;
+  --attendance-muted: #71697b;
+  --attendance-border: #e7e1ef;
+  --attendance-accent: var(--primary-purple);
   --attendance-ok: #2d7a4d;
-  --attendance-warn: #a8661a;
+  --attendance-warn: #805900;
   --attendance-bad: #b3402f;
   color: var(--attendance-text);
   color-scheme: light;
   background: var(--attendance-bg);
 }
 
-.app-shell:has(.attendance-view) .site-header,
+.app-shell:has(.attendance-view) .site-header {
+  border-color: var(--dark-purple);
+  background: var(--primary-purple);
+}
+
 .app-shell:has(.attendance-view) .site-footer {
-  border-color: var(--attendance-border);
-  background: var(--attendance-surface);
+  border-color: var(--dark-purple);
+  background: var(--dark-purple);
 }
 
 .app-shell:has(.attendance-view) .brand,
 .app-shell:has(.attendance-view) .main-nav,
-.app-shell:has(.attendance-view) .menu-toggle,
 .app-shell:has(.attendance-view) .footer-inner,
 .app-shell:has(.attendance-view) .footer-inner > span:first-child {
-  color: var(--attendance-text);
+  color: #ffffff;
 }
 
 .app-shell:has(.attendance-view) .main-nav a:hover,
 .app-shell:has(.attendance-view) .footer-inner a:hover,
 .app-shell:has(.attendance-view) .brand:hover {
-  color: var(--attendance-accent);
+  color: var(--gold);
 }
 
 .app-shell:has(.attendance-view) .student-menu {
@@ -41,8 +44,8 @@
 .app-shell:has(.attendance-view) .student-menu a,
 .app-shell:has(.attendance-view) .student-menu-close {
   border-color: var(--attendance-border);
-  color: var(--attendance-text);
-  background: var(--attendance-surface);
+  color: #ffffff;
+  background: var(--primary-purple);
 }
 
 .app-shell:has(.attendance-view) .student-menu a:hover,
@@ -52,8 +55,9 @@
 }
 
 .app-shell:has(.attendance-view) .student-menu-action {
-  color: var(--attendance-bad);
+  color: #ffffff;
   border-color: var(--attendance-border);
+  background: var(--primary-purple);
 }
 
 .attendance-view {
@@ -137,7 +141,7 @@
   margin: 0 auto;
   padding: 10px 0 0;
   color: var(--attendance-text);
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: var(--font);
 }
 
 .attendance-page :is(button, a, input, select, textarea):focus-visible {
@@ -162,7 +166,7 @@
 
 .attendance-page .page-heading h1 {
   margin: 5px 0 8px;
-  color: var(--attendance-text);
+  color: var(--primary-purple);
   font-family: inherit;
   font-size: clamp(30px, 8vw, 36px);
   letter-spacing: -0.04em;
@@ -224,11 +228,11 @@
 
 .attendance-page .attendance-panel {
   margin: 0 0 14px;
-  padding: 18px;
+  padding: var(--card-padding);
   border: 1px solid var(--attendance-border);
-  border-radius: 14px;
+  border-radius: var(--card-radius);
   background: var(--attendance-surface);
-  box-shadow: 0 2px 8px rgb(31 35 40 / 4%);
+  box-shadow: var(--card-shadow);
 }
 
 .attendance-page .attendance-checkin-class-form {
@@ -422,7 +426,28 @@
 
 .attendance-page .button {
   min-height: 44px;
-  border-radius: 10px;
+  border-radius: 9px;
+  font-family: var(--font);
+}
+
+.attendance-page .button-primary,
+.attendance-page .button-gold,
+.attendance-page .button-outline,
+.attendance-page .button-quiet,
+.attendance-page .button-danger {
+  border-color: var(--primary-purple);
+  color: #ffffff;
+  background: var(--primary-purple);
+}
+
+.attendance-page .button-primary:hover:not(:disabled),
+.attendance-page .button-gold:hover:not(:disabled),
+.attendance-page .button-outline:hover:not(:disabled),
+.attendance-page .button-quiet:hover:not(:disabled),
+.attendance-page .button-danger:hover:not(:disabled) {
+  border-color: var(--dark-purple);
+  color: #ffffff;
+  background: var(--dark-purple);
 }
 
 .attendance-page .button-primary {
@@ -431,14 +456,7 @@
 }
 
 .attendance-page .button-primary:hover:not(:disabled) {
-  background: #563a67;
-}
-
-.attendance-page .button-outline,
-.attendance-page .button-quiet {
-  border-color: var(--attendance-border);
-  color: var(--attendance-accent);
-  background: var(--attendance-surface);
+  background: var(--dark-purple);
 }
 
 .attendance-page .attendance-roster-import {
@@ -688,14 +706,19 @@
   min-height: 40px;
   border-color: var(--attendance-border);
   border-radius: 9px;
-  color: var(--attendance-accent);
-  background: var(--attendance-surface);
+  color: #ffffff;
+  background: var(--attendance-accent);
 }
 
 .attendance-page .attendance-action:hover:not(:disabled) {
   border-color: var(--attendance-accent);
-  color: var(--attendance-accent);
-  background: color-mix(in srgb, var(--attendance-accent) 8%, var(--attendance-surface));
+  color: #ffffff;
+  background: var(--dark-purple);
+}
+
+body .app-shell:has(.attendance-view) .attendance-page :is(h1, h2, h3, h4, h5, h6) {
+  color: var(--primary-purple);
+  font-family: var(--font);
 }
 
 .attendance-page .attendance-pagination {

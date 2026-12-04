@@ -88,7 +88,7 @@ export default function AcademicCalendar() {
   const visibleEventTypes: AcademicCalendarEventType[] = isAdmin
     ? eventTypes
     : eventTypes.filter((type: AcademicCalendarEventType) => type === 'class');
-  const canCreate = isAdmin || roles.includes('lecturer');
+  const canCreate = isAdmin || roles.includes('lecturer') || roles.includes('course_rep');
   const dayEvents = events.data?.filter((event) => calendarDateKey(event.startsAt) === selectedDate) ?? [];
   const selectedDateLabel = new Intl.DateTimeFormat(undefined, {
     dateStyle: 'full',

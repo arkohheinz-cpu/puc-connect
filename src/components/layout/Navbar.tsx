@@ -6,9 +6,11 @@ import {
   CalendarDays,
   CalendarCheck,
   GraduationCap,
+  FolderKanban,
   LayoutDashboard,
   LogOut,
   Menu as MenuIcon,
+  ShieldCheck,
   UserPlus,
   Users,
   UserRound,
@@ -18,13 +20,29 @@ import type { AuthUser } from '../../types';
 
 export function Navbar({
   user,
+  adminPreview,
+  onAdminPreviewChange,
   onLogout,
 }: {
   user: AuthUser | null;
+  adminPreview: boolean;
+  onAdminPreviewChange: (preview: boolean) => void;
   onLogout: () => void;
 }) {
   const [location] = useLocation();
-  const [menuOpen, setMenuOpen] = useState(false);
+const [menuOpen, setMenuOpen] = useState(false);
+
+const isAuthPage = location === '/auth' || location === '/login' || location === '/register' || location === '/signin' || location === '/signup';
+
+if (isAuthPage) {
+  return (
+    <header className="sticky top-0 z-50 border-b border-border bg-background/80 backdrop-blur">
+      <div className="mx-auto flex h-16 max-w-7xl items-center justify-center px-4">
+        <span className="text-xl font-bold">PU Circle</span>
+      </div>
+    </header>
+  );
+}
   const menuRef = useRef<HTMLDivElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLElement>(null);
@@ -80,7 +98,7 @@ export function Navbar({
 
   return (
     <>
-      <header className={`site-header${location === '/dashboard' ? ' site-header-dashboard' : ''}`}>
+      <header className="site-header">
         <div className="header-inner">
           <Link href="/" className="brand" aria-label="PU Circle home">
             <span className="brand-mark">
@@ -88,6 +106,25 @@ export function Navbar({
             </span>
             <span>PU Circle</span>
           </Link>
+          {user?.role === 'super_admin' && (
+            <div className="admin-view-toggle" aria-label="Administrator preview mode">
+              <span>View as:</span>
+              <button
+                type="button"
+                aria-pressed={!adminPreview}
+                onClick={() => onAdminPreviewChange(false)}
+              >
+                Admin
+              </button>
+              <button
+                type="button"
+                aria-pressed={adminPreview}
+                onClick={() => onAdminPreviewChange(true)}
+              >
+                Student
+              </button>
+            </div>
+          )}
           {!user && (
             <nav className="main-nav" aria-label="Main navigation">
               <Link href="/login">Sign in</Link>
@@ -103,7 +140,7 @@ export function Navbar({
         </div>
       </header>
       {user ? (
-        <div className={`student-menu-row${location === '/dashboard' ? ' student-menu-row-dashboard' : ''}`}>
+        <div className="student-menu-row">
           <div className="menu-wrapper" ref={menuRef}>
             <button
               ref={toggleRef}
@@ -143,6 +180,19 @@ export function Navbar({
                     <LayoutDashboard size={17} aria-hidden="true" />
                     Dashboard
                   </Link>
+                  {user.role === 'super_admin' && !adminPreview && (
+                    <Link href="/admin" className="student-menu-link" onClick={closeMenu}>
+                      <ShieldCheck size={17} aria-hidden="true" />
+                      Admin Panel
+                    </Link>
+                  )}
+                  {(user.role === 'super_admin' || user.role === 'admin' || user.role === 'course_rep')
+                    && !(user.role === 'super_admin' && adminPreview) && (
+                    <Link href="/course-control" className="student-menu-link" onClick={closeMenu}>
+                      <GraduationCap size={17} aria-hidden="true" />
+                      My Class Control
+                    </Link>
+                  )}
                   <Link href="/directory" className="student-menu-link" onClick={closeMenu}>
                     <Users size={17} aria-hidden="true" />
                     Directory
@@ -150,6 +200,10 @@ export function Navbar({
                   <Link href="/classes" className="student-menu-link" onClick={closeMenu}>
                     <GraduationCap size={17} aria-hidden="true" />
                     Classes
+                  </Link>
+                  <Link href="/projects" className="student-menu-link" onClick={closeMenu}>
+                    <FolderKanban size={17} aria-hidden="true" />
+                    Class Projects
                   </Link>
                   <Link href="/calendar" className="student-menu-link" onClick={closeMenu}>
                     <CalendarDays size={17} aria-hidden="true" />

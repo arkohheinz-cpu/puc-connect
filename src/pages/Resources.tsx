@@ -12,7 +12,6 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
-import { Link } from 'wouter';
 import {
   createStudyResource,
   deleteStudyResource,
@@ -120,6 +119,9 @@ export default function Resources() {
     queryFn: ({ signal }) => getAuthSession(signal),
   });
   const studentId = auth.data?.user?.studentId;
+  const isAdmin = auth.data?.user?.role === 'admin' || auth.data?.user?.role === 'super_admin';
+  const canCreateAnnouncements = isAdmin;
+  const canUploadFiles = isAdmin;
   const profile = useQuery({
     queryKey: ['student', studentId],
     queryFn: () => {
@@ -128,6 +130,10 @@ export default function Resources() {
     },
     enabled: studentId != null,
   });
+  useEffect(() => {
+    if (isAdmin && !studentId && kind !== 'announcement') setKind('announcement');
+    if (!isAdmin && kind === 'announcement') setKind('file');
+  }, [isAdmin, studentId, kind]);
   const programs = useQuery({
     queryKey: ['resource-programs'],
     queryFn: listResourcePrograms,
@@ -318,26 +324,24 @@ export default function Resources() {
       </div>
 
       <div className="resource-layout">
-        {!studentId ? (
+        {!isAdmin ? (
           <div className="resource-upload resource-prerequisite form-card">
-            <h2>Student Profile Required</h2>
-            <p>Create a student profile to upload course materials and announcements.</p>
-            <Link href="/join" className="button button-primary">Create Student Profile</Link>
-          </div>
-        ) : profile.isLoading ? (
-          <p className="resource-upload form-card muted-message" role="status">Loading your student profile…</p>
-        ) : profile.error ? (
-          <div className="resource-upload resource-prerequisite form-card" role="alert">
-            <h2>Unable to Load Student Profile</h2>
-            <p>{profile.error.message}</p>
+            <h2>Browse study resources</h2>
+            <p>Students can view resources and announcements. Content publishing is limited to administrators.</p>
           </div>
         ) : (
         <form className="resource-upload form-card" onSubmit={submitUpload}>
           <div className="resource-panel-heading">
             <Upload size={19} aria-hidden="true" />
             <div>
-              <h2>Add Study Resource</h2>
-              <p>Upload files and videos up to 500 MB, or create announcements up to 5,000 characters.</p>
+              <h2>{canUploadFiles ? 'Add Study Resource' : 'Publish Announcement'}</h2>
+              <p>
+                {canUploadFiles
+                  ? canCreateAnnouncements
+                    ? 'Upload files and videos up to 500 MB, or publish announcements.'
+                    : 'Upload files and videos up to 500 MB.'
+                  : 'Publish an official announcement for a selected program or all students.'}
+              </p>
             </div>
           </div>
           <label className="field">
@@ -353,9 +357,9 @@ export default function Resources() {
               }}
               disabled={upload.isPending}
             >
-              <option value="file">File or slides</option>
-              <option value="video">Video</option>
-              <option value="announcement">Announcement</option>
+              {canUploadFiles && <option value="file">File or slides</option>}
+              {canUploadFiles && <option value="video">Video</option>}
+              {canCreateAnnouncements && <option value="announcement">Announcement</option>}
             </select>
           </label>
           <label className="field">
@@ -602,7 +606,7 @@ export default function Resources() {
                               <Eye size={15} aria-hidden="true" />
                               Preview Resource
                             </button>
-                            {resource.isOwnedByCurrentUser && (
+                            {isAdmin && (
                               <button
                                 className="button button-quiet resource-table-delete"
                                 type="button"
@@ -765,7 +769,7 @@ export default function Resources() {
               >
                 Close
               </button>
-              {selectedResource.isOwnedByCurrentUser && (
+              {isAdmin && (
                 <button
                   className="button button-danger"
                   type="button"

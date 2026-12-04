@@ -73,6 +73,8 @@ export type AuthUser = {
   id: string;
   email: string;
   studentId: string | number | null;
+  role: 'super_admin' | 'admin' | 'course_rep' | 'student';
+  classAssigned: string | null;
 };
 
 export type AuthSession = {
@@ -80,7 +82,7 @@ export type AuthSession = {
   csrfToken: string;
 };
 
-export type AttendanceRole = 'platform_admin' | 'attendance_admin' | 'lecturer' | 'auditor';
+export type AttendanceRole = 'platform_admin' | 'attendance_admin' | 'lecturer' | 'auditor' | 'course_rep';
 export type AttendanceStatus = 'pending' | 'present' | 'late' | 'absent' | 'excused';
 
 export type AttendanceStudentIdentity = {
@@ -92,6 +94,51 @@ export type AttendanceStudentIdentity = {
 export type AttendanceAccess = {
   roles: AttendanceRole[];
   student: AttendanceStudentIdentity | null;
+  classAssigned: string | null;
+};
+
+export type CourseAnnouncement = {
+  id: string;
+  classAssigned: string;
+  title: string;
+  body: string;
+  createdAt: string;
+  createdBy: string;
+};
+
+export type CourseClassStatus = {
+  id: string;
+  classAssigned: string;
+  status: 'holding' | 'cancelled' | 'lecturer_late';
+  forDate: string;
+  updatedAt: string;
+};
+
+export type CourseTimetableEntry = {
+  id: string;
+  classAssigned: string;
+  subject: string;
+  weekday: number;
+  startsAt: string;
+  endsAt: string;
+  venue: string;
+  lecturer: string;
+};
+
+export type CourseLiveUpdate = {
+  id: string;
+  classAssigned: string;
+  message: string;
+  createdAt: string;
+  createdBy: string;
+};
+
+export type CourseRepCandidate = {
+  userId: string;
+  studentNumber: string;
+  fullName: string;
+  email: string | null;
+  classAssigned: string | null;
 };
 
 export type AttendanceSection = {
@@ -163,6 +210,16 @@ export type StudentAttendanceRecord = {
   courseCode: string;
   courseTitle: string;
   termCode: string;
+};
+
+export type DashboardAttendanceRecord = {
+  status: AttendanceStatus;
+  startsAt: string;
+  studentId: string;
+  gender: 'male' | 'female' | 'other' | 'prefer_not_to_say' | null;
+  year: string | null;
+  program: string | null;
+  department: string | null;
 };
 
 export type AttendanceException = {

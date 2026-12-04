@@ -5,7 +5,7 @@ import { Link } from 'wouter';
 import { toast } from 'sonner';
 import { createAttendanceClass, getAttendanceAccess, listAttendanceSections } from '../api';
 
-const adminRoles = ['platform_admin', 'attendance_admin'];
+const adminRoles = ['platform_admin'];
 
 export default function Classes() {
   const queryClient = useQueryClient();

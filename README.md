@@ -27,9 +27,20 @@ Create a private Storage bucket named `study-resources`. Configure its maximum o
 
 The profile ownership migration links each profile to one verified Supabase account, backfills unambiguous matches by verified email, and enforces one profile per account. If an account already owns multiple profiles, it keeps the most recently updated one linked and leaves the other profile rows intact but unlinked; resolve any orphaned auth-user references before applying migrations. Users can edit or delete only their own profile; deleting a profile does not delete the login account, so the user can create a new profile later.
 
-The study-resource access migration gives signed-in users access to all-student resources and students access to resources for their own program. Only users with a profile can publish resources; database and Storage policies restrict uploads and deletes to the resource owner. It creates or secures the private `study-resources` bucket and sets the upload limit to 500 MB, subject to the project plan's limits.
+The study-resource access migration gives signed-in users access to all-student resources and students access to resources for their own program. Only Admins and Super Admins can publish or manage resources; database and Storage policies enforce that boundary. It creates or secures the private `study-resources` bucket and sets the upload limit to 500 MB, subject to the project plan's limits.
 
 Firebase Hosting only serves the frontend and does not provide the app's database or file storage. Review and apply all Supabase migrations and policies before deploying the app.
+
+### Application roles
+
+The browser app uses Supabase Auth and Postgres; Firebase is only the static-site host, so Firebase Owner/Editor/Viewer IAM roles are not available to the app. Map equivalent access in `public.attendance_roles`:
+
+- `platform_admin` maps to **Super Admin** (Owner). Only this role can switch views, assign roles, manage roster/user records, and change class setup.
+- `attendance_admin` maps to **Admin** (Editor). Admins can publish and manage study content and school-wide announcements, and use permitted class and attendance controls, but cannot manage roles or settings.
+- `course_rep` maps to **Course Rep** and must have a non-empty `class_assigned` value such as `Level 200`. Database policies scope class controls to that assignment.
+- Users with no elevated role map to **Student** (Viewer). Students can read content and use attendance; self-service profile management remains available.
+
+Role rows are stored in `attendance_roles(user_id, role, class_assigned)` rather than a client-writable `users/{userId}` document. Assign roles only through trusted administrator tooling or the role-assignment UI; never accept role values from user-editable auth metadata. The `20261204130000_role_mapping_and_super_admin.sql` and `20261204140000_admin_content_permissions.sql` migrations enforce the distinction in RLS and RPC permissions.
 
 ### Attendance setup
 
@@ -43,7 +54,7 @@ Attendance is implemented on Supabase and is not part of the legacy SQLite API. 
    ```
 
    Review them in a staging project first; this repository cannot apply or validate them against your remote database.
-2. In the Supabase SQL editor, identify the verified account that will bootstrap attendance administration and grant it the `platform_admin` role:
+2. In the Supabase SQL editor, identify the verified account that will bootstrap Super Admin access and grant it the `platform_admin` role:
 
    ```sql
    insert into public.attendance_roles (user_id, role)
@@ -53,7 +64,7 @@ Attendance is implemented on Supabase and is not part of the legacy SQLite API. 
    Keep this as a trusted operator action. There is deliberately no public role-bootstrap endpoint.
 3. Use the Attendance page to import a Registrar CSV. Required headers are `student_number`, `student_name`, `course_code`, `section_code`, and `term_code`. Optional headers include `student_email`, `course_title`, `term_title`, `term_start`, `term_end`, `program`, `department`, `year`, and `external_section_id`. A complete-snapshot option withdraws missing enrolments only for sections represented in that file; leave it unchecked for partial files.
 4. Assign lecturers from the page using their verified PU Circle account email. Students can optionally add their student number in their profile; it is checked against an active Registrar roster record matching their verified PU Circle email and is not shown in public profiles or the directory. Students can also link their own attendance record from the Attendance page under the same verification rules.
-5. The academic calendar migration adds class, examination, registration, holiday, and academic events. Attendance administrators can create terms/courses/sections and university-wide events; lecturers can add events only for sections they manage; linked students can view only their enrolled sections and public events. Calendar times are stored and displayed in Africa/Accra time. Apply the migration before using Classes or Timetable & calendar.
+5. The academic calendar migration adds class, examination, registration, holiday, and academic events. Super Admins can create terms/courses/sections; Admins can manage university-wide calendar content; lecturers can add events only for sections they manage; linked students can view only their enrolled sections and public events. Calendar times are stored and displayed in Africa/Accra time. Apply the migration before using Classes or Timetable & calendar.
 6. To receive signed external events, set one or more comma-separated, high-entropy webhook secrets in Supabase Function secrets as `ATTENDANCE_WEBHOOK_SECRETS`, then deploy `supabase/functions/attendance-ingest`:
 
    ```powershell
