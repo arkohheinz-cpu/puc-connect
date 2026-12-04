@@ -84,6 +84,10 @@ export default function AcademicCalendar() {
   });
   const roles = access.data?.roles ?? [];
   const isAdmin = roles.some((role) => adminRoles.includes(role));
+  const eventTypes = Object.keys(eventLabels) as AcademicCalendarEventType[];
+  const visibleEventTypes: AcademicCalendarEventType[] = isAdmin
+    ? eventTypes
+    : eventTypes.filter((type: AcademicCalendarEventType) => type === 'class');
   const canCreate = isAdmin || roles.includes('lecturer');
   const dayEvents = events.data?.filter((event) => calendarDateKey(event.startsAt) === selectedDate) ?? [];
   const selectedDateLabel = new Intl.DateTimeFormat(undefined, {
@@ -260,7 +264,7 @@ export default function AcademicCalendar() {
                   if (nextType !== 'class') setSectionId('');
                 }}
               >
-                {(isAdmin ? Object.keys(eventLabels) as AcademicCalendarEventType[] : ['class']).map((type) => (
+                {visibleEventTypes.map((type: AcademicCalendarEventType) => (
                   <option value={type} key={type}>{eventLabels[type]}</option>
                 ))}
               </select>

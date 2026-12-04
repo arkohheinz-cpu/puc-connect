@@ -8,6 +8,8 @@ import {
   CircleAlert,
   ClipboardCheck,
   Download,
+  BookOpen,
+  History,
   RefreshCw,
   ShieldCheck,
   Upload,
@@ -38,6 +40,37 @@ import './Attendance.css';
 
 const PAGE_SIZE = 50;
 const MAX_ROSTER_CSV_BYTES = 20 * 1024 * 1024;
+type AttendanceTab = 'check-in' | 'courses' | 'history' | 'excuse';
+type CheckInMode = 'A' | 'B';
+type CheckInSession = {
+  id: string;
+  className: string;
+  course: string;
+  mode: CheckInMode;
+};
+type CheckInSteps = {
+  studentId: boolean;
+  fingerprint: boolean;
+  classCode: boolean;
+};
+
+const INITIAL_CHECK_IN_MODE: CheckInMode = 'B';
+
+function emptyCheckInSteps(): CheckInSteps {
+  return { studentId: false, fingerprint: false, classCode: false };
+}
+
+function getExpectedCode(timestamp = Date.now()): string {
+  return String((Math.floor(timestamp / 30000) * 7919 + 104729) % 900000 + 100000);
+}
+
+async function verifyClassCode(code: string, session: CheckInSession): Promise<{ valid: boolean }> {
+  const now = Date.now();
+  const expectedCodes = [getExpectedCode(now), getExpectedCode(now - 30000)];
+  return {
+    valid: session.mode === 'B' && Boolean(session.id) && expectedCodes.includes(code.trim()),
+  };
+}
 
 function accraDateTimeValue(date: Date): string {
   return date.toISOString().slice(0, 16);
@@ -82,6 +115,15 @@ export default function Attendance() {
   const [storedStudentLink] = useState(readStoredStudentTail);
   const [linkedStudentTail, setLinkedStudentTail] = useState(storedStudentLink.tail);
   const [storageWarning, setStorageWarning] = useState(storedStudentLink.warning);
+  const [activeTab, setActiveTab] = useState<AttendanceTab>('check-in');
+  const [checkInClassName, setCheckInClassName] = useState('');
+  const [checkInCourse, setCheckInCourse] = useState('');
+  const [checkInClassError, setCheckInClassError] = useState('');
+  const [checkInSession, setCheckInSession] = useState<CheckInSession | null>(null);
+  const [checkInSteps, setCheckInSteps] = useState<CheckInSteps>(emptyCheckInSteps);
+  const [classCode, setClassCode] = useState('');
+  const [classCodeError, setClassCodeError] = useState('');
+  const [isVerifyingClassCode, setIsVerifyingClassCode] = useState(false);
   const [selectedSessionId, setSelectedSessionId] = useState('');
   const [page, setPage] = useState(0);
   const [rosterSearchInput, setRosterSearchInput] = useState('');
@@ -178,7 +220,7 @@ export default function Attendance() {
   const linkStudent = useMutation({
     mutationFn: linkAttendanceStudent,
     onSuccess: async (_result, number) => {
-      toast.success('Your verified university identity is linked.');
+      toast.success('Your student record is linked.');
       const tail = number.slice(-3);
       setLinkedStudentTail(tail);
       setStudentNumber('');
@@ -372,6 +414,64 @@ export default function Attendance() {
     }
   }
 
+  function submitStudentLink(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const number = studentNumber.trim();
+    if (!/^\d{6,}$/.test(number)) {
+      setLinkError('Enter the registration ID using at least 6 digits.');
+      return;
+    }
+    setLinkError('');
+    linkStudent.mutate(number);
+  }
+
+  function startStudentCheckIn(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const className = checkInClassName.trim();
+    const course = checkInCourse.trim();
+    if (!className || !course) {
+      setCheckInClassError('Enter both the class name and course.');
+      return;
+    }
+    setCheckInClassError('');
+    setCheckInSteps(emptyCheckInSteps());
+    setClassCode('');
+    setClassCodeError('');
+    setCheckInSession({
+      id: window.crypto.randomUUID(),
+      className,
+      course,
+      mode: INITIAL_CHECK_IN_MODE,
+    });
+  }
+
+  function changeStudentCheckInClass() {
+    setCheckInSession(null);
+    setCheckInSteps(emptyCheckInSteps());
+    setClassCode('');
+    setClassCodeError('');
+  }
+
+  async function submitClassCode(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!checkInSession || checkInSession.mode !== 'B' || isVerifyingClassCode) return;
+    setIsVerifyingClassCode(true);
+    setClassCodeError('');
+    try {
+      const result = await verifyClassCode(classCode, checkInSession);
+      if (result.valid) {
+        setCheckInSteps((steps) => ({ ...steps, classCode: true }));
+        setClassCodeError('');
+      } else {
+        setClassCodeError('That class code is incorrect or expired. Enter the current code.');
+      }
+    } catch (error) {
+      setClassCodeError(error instanceof Error ? error.message : 'Could not verify the class code.');
+    } finally {
+      setIsVerifyingClassCode(false);
+    }
+  }
+
   if (access.isLoading) {
     return (
       <div className="attendance-view">
@@ -406,12 +506,90 @@ export default function Attendance() {
     );
   }
 
+  const linkedStudentEnding = linkedStudentTail
+    ?? access.data?.student?.studentNumber.slice(-3)
+    ?? null;
+
+  if (!isStaff && !access.data?.student && !linkedStudentEnding) {
+    return (
+      <div className="attendance-view">
+        <section className="attendance-page">
+          <div className="page-heading attendance-heading">
+            <div>
+              <span className="eyebrow">PU Circle</span>
+              <h1>Attendance</h1>
+            </div>
+          </div>
+          <section className="attendance-panel attendance-link-panel attendance-gate-card">
+            <div className="attendance-panel-heading">
+              <ShieldCheck size={20} aria-hidden="true" />
+              <div>
+                <h2>Link your university record</h2>
+                <p>Enter the ID number you used during registration to link your university record.</p>
+              </div>
+            </div>
+            <form className="attendance-link-form" onSubmit={submitStudentLink}>
+              <label className="field">
+                <span>Registration ID number</span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  value={studentNumber}
+                  aria-invalid={Boolean(linkError)}
+                  aria-describedby={linkError ? 'attendance-link-error' : undefined}
+                  onChange={(event) => {
+                    setStudentNumber(event.target.value);
+                    if (linkError) setLinkError('');
+                  }}
+                />
+              </label>
+              <button className="button button-primary" type="submit" disabled={linkStudent.isPending}>
+                {linkStudent.isPending ? 'Verifying…' : 'Link student record'}
+              </button>
+            </form>
+            {linkError && <p className="field-error" id="attendance-link-error" role="alert">{linkError}</p>}
+            {storageWarning && <p className="attendance-storage-warning" role="status">{storageWarning}</p>}
+          </section>
+        </section>
+      </div>
+    );
+  }
+
   const sessionIsOpen = selectedSession?.status === 'open';
   const totalPages = Math.max(1, Math.ceil((roster.data?.total ?? 0) / PAGE_SIZE));
+  const requiredCheckInSteps = checkInSession
+    ? [
+        checkInSteps.studentId,
+        checkInSteps.fingerprint,
+        ...(checkInSession.mode === 'B' ? [checkInSteps.classCode] : []),
+      ]
+    : [];
+  const completedCheckInSteps = requiredCheckInSteps.filter(Boolean).length;
+  const remainingCheckInSteps = requiredCheckInSteps.length - completedCheckInSteps;
+  const checkInStatus = !checkInSession
+    ? 'Class not entered yet'
+    : remainingCheckInSteps === 0
+      ? 'You are marked present'
+      : completedCheckInSteps === 0
+        ? 'Not checked in yet'
+        : 'Almost there';
+  const checkInStatusState = !checkInSession
+    ? 'not-entered'
+    : remainingCheckInSteps === 0
+      ? 'present'
+      : completedCheckInSteps === 0
+        ? 'not-started'
+        : 'in-progress';
 
   return (
     <div className="attendance-view">
-    <section className="attendance-page">
+    <section
+      className="attendance-page"
+      id="attendance-tabpanel"
+      role="tabpanel"
+      aria-labelledby={`attendance-tab-${activeTab}`}
+    >
       <div className="page-heading attendance-heading">
         <div>
           <span className="eyebrow">PU Circle · Academic tools</span>
@@ -421,7 +599,15 @@ export default function Attendance() {
         <span className="attendance-scale"><Users size={16} aria-hidden="true" /> Built for 5,000+ students</span>
       </div>
 
-      {canAdminister && (
+      {linkedStudentEnding && (
+        <div className="attendance-linked-status" role="status">
+          <ShieldCheck size={17} aria-hidden="true" />
+          <span>Linked to student number ending <strong>{linkedStudentEnding}</strong>.</span>
+        </div>
+      )}
+      {storageWarning && <p className="attendance-storage-warning" role="status">{storageWarning}</p>}
+
+      {activeTab === 'courses' && canAdminister && (
         <section className="attendance-panel">
           <div className="attendance-panel-heading">
             <Upload size={20} aria-hidden="true" />
@@ -479,7 +665,7 @@ export default function Attendance() {
         </section>
       )}
 
-      {(canAdminister || roles.includes('auditor')) && (
+      {activeTab === 'history' && (canAdminister || roles.includes('auditor')) && (
         <section className="attendance-panel">
           <div className="attendance-panel-heading">
             <ClipboardCheck size={20} aria-hidden="true" />
@@ -516,7 +702,7 @@ export default function Attendance() {
         </section>
       )}
 
-      {canAdminister && (
+      {activeTab === 'courses' && canAdminister && (
         <section className="attendance-panel">
           <div className="attendance-panel-heading">
             <Users size={20} aria-hidden="true" />
@@ -552,7 +738,7 @@ export default function Attendance() {
         </section>
       )}
 
-      {canManage && (
+      {activeTab === 'courses' && canManage && (
         <section className="attendance-panel">
           <div className="attendance-panel-heading">
             <CalendarDays size={20} aria-hidden="true" />
@@ -610,14 +796,18 @@ export default function Attendance() {
         </section>
       )}
 
-      {canReviewSessions && (
+      {(activeTab === 'check-in' || activeTab === 'excuse') && canReviewSessions && (
         <section className="attendance-panel">
           <div className="attendance-panel-heading attendance-panel-heading-between">
             <div className="attendance-panel-heading">
               <ClipboardCheck size={20} aria-hidden="true" />
               <div>
-                <h2>Class sessions</h2>
-                <p>Sessions are permission-filtered and limited to the latest 100.</p>
+                <h2>{activeTab === 'excuse' ? 'Excuse a student' : 'Class sessions'}</h2>
+                <p>
+                  {activeTab === 'excuse'
+                    ? 'Select an open class session and record an excuse with its reason.'
+                    : 'Sessions are permission-filtered and limited to the latest 100.'}
+                </p>
               </div>
             </div>
             <button className="button button-outline" type="button" onClick={() => void refreshAttendance()}>
@@ -708,11 +898,14 @@ export default function Attendance() {
                                   {entry.reason && <small className="attendance-checkin">{entry.reason}</small>}
                                 </td>
                                 <td data-label="Actions">
-                                  {(sessionIsOpen && canManage) || (selectedSession.status === 'closed' && canAdminister) ? (
+                                  {((sessionIsOpen && canManage) || (selectedSession.status === 'closed' && canAdminister)) ? (
                                     <div className="attendance-row-actions">
-                                      <button className="attendance-action" type="button" disabled={updateAttendance.isPending} onClick={() => markStudent(entry.studentId, 'present', entry.status)}><Check size={14} aria-hidden="true" /> Present</button>
-                                      <button className="attendance-action" type="button" disabled={updateAttendance.isPending} onClick={() => markStudent(entry.studentId, 'late', entry.status)}>Late</button>
-                                      {excusingStudentId === entry.studentId ? (
+                                      {activeTab === 'check-in' ? (
+                                        <>
+                                          <button className="attendance-action" type="button" disabled={updateAttendance.isPending} onClick={() => markStudent(entry.studentId, 'present', entry.status)}><Check size={14} aria-hidden="true" /> Present</button>
+                                          <button className="attendance-action" type="button" disabled={updateAttendance.isPending} onClick={() => markStudent(entry.studentId, 'late', entry.status)}>Late</button>
+                                        </>
+                                      ) : excusingStudentId === entry.studentId ? (
                                         <div className="attendance-excuse">
                                           <input aria-label={`Reason for excusing ${entry.fullName}`} value={excuseReason} onChange={(event) => setExcuseReason(event.target.value)} placeholder="Reason required" maxLength={500} />
                                           <button className="attendance-action" type="button" disabled={!excuseReason.trim() || updateAttendance.isPending} onClick={() => markStudent(entry.studentId, 'excused', entry.status, excuseReason)}>Save</button>
@@ -744,7 +937,7 @@ export default function Attendance() {
         </section>
       )}
 
-      {canAdminister && (
+      {activeTab === 'history' && canAdminister && (
         <section className="attendance-panel">
           <div className="attendance-panel-heading attendance-panel-heading-between">
             <div className="attendance-panel-heading">
@@ -788,7 +981,7 @@ export default function Attendance() {
         </section>
       )}
 
-      {access.data?.student && (
+      {activeTab === 'history' && access.data?.student && (
         <section className="attendance-panel">
           <div className="attendance-panel-heading">
             <UserRound size={20} aria-hidden="true" />
@@ -814,34 +1007,228 @@ export default function Attendance() {
         </section>
       )}
 
-      {!isStaff && !access.data?.student && (
-        <section className="attendance-panel attendance-link-panel">
+      {activeTab === 'history' && !access.data?.student && !canAdminister && !roles.includes('auditor') && (
+        <section className="attendance-panel">
+          <div className="attendance-panel-heading">
+            <History size={20} aria-hidden="true" />
+            <div>
+              <h2>Attendance history</h2>
+              <p>Class attendance records are available from the selected session in Check in.</p>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {activeTab === 'check-in' && !canReviewSessions && (
+        <section className="attendance-panel attendance-student-checkin">
+          {checkInSession ? (
+            <div className="attendance-checkin-class-summary">
+              <div>
+                <span>Checking in for</span>
+                <h2>{checkInSession.className} ({checkInSession.course})</h2>
+              </div>
+              <button className="button button-outline" type="button" onClick={changeStudentCheckInClass} disabled={isVerifyingClassCode}>
+                Change
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="attendance-panel-heading">
+                <BookOpen size={20} aria-hidden="true" />
+                <div>
+                  <h2>Which class are you in?</h2>
+                  <p>Enter your class name and course to start check-in.</p>
+                </div>
+              </div>
+              <form className="attendance-checkin-class-form" onSubmit={startStudentCheckIn}>
+                <label className="field">
+                  <span>Class name</span>
+                  <input
+                    type="text"
+                    value={checkInClassName}
+                    onChange={(event) => {
+                      setCheckInClassName(event.target.value);
+                      setCheckInClassError('');
+                    }}
+                    required
+                  />
+                </label>
+                <label className="field">
+                  <span>Course</span>
+                  <input
+                    type="text"
+                    value={checkInCourse}
+                    onChange={(event) => {
+                      setCheckInCourse(event.target.value);
+                      setCheckInClassError('');
+                    }}
+                    required
+                  />
+                </label>
+                <button className="button button-primary" type="submit" disabled={!checkInClassName.trim() || !checkInCourse.trim()}>
+                  Start check-in
+                </button>
+              </form>
+              {checkInClassError && <p className="field-error" role="alert">{checkInClassError}</p>}
+            </>
+          )}
+
+          <div className={`attendance-checkin-status is-${checkInStatusState}`} role="status" aria-live="polite">
+            <strong>{checkInStatus}</strong>
+            {checkInSession && checkInStatusState === 'in-progress' && (
+              <span>{remainingCheckInSteps} required step{remainingCheckInSteps === 1 ? '' : 's'} remaining.</span>
+            )}
+            {checkInSession && checkInStatusState === 'not-started' && (
+              <span>Complete all {requiredCheckInSteps.length} required steps to be marked present.</span>
+            )}
+            {!checkInSession && <span>Enter your class and course to unlock check-in.</span>}
+          </div>
+
+          <ol className="attendance-checkin-steps">
+            <li className={checkInSteps.studentId ? 'is-complete' : ''}>
+              <span className={`attendance-step-indicator${checkInSteps.studentId ? ' is-complete' : ''}`} aria-hidden="true">
+                {checkInSteps.studentId && <Check size={17} />}
+              </span>
+              <div className="attendance-step-content">
+                <strong>Tap your student ID</strong>
+                <span>Required</span>
+              </div>
+              <button
+                className="button button-outline"
+                type="button"
+                disabled={!checkInSession || checkInSteps.studentId}
+                onClick={() => setCheckInSteps((steps) => ({ ...steps, studentId: true }))}
+              >
+                {checkInSteps.studentId ? 'Done' : 'Simulate'}
+              </button>
+            </li>
+            <li className={checkInSteps.fingerprint ? 'is-complete' : ''}>
+              <span className={`attendance-step-indicator${checkInSteps.fingerprint ? ' is-complete' : ''}`} aria-hidden="true">
+                {checkInSteps.fingerprint && <Check size={17} />}
+              </span>
+              <div className="attendance-step-content">
+                <strong>Press your finger on the scanner</strong>
+                <span>Required</span>
+              </div>
+              <button
+                className="button button-outline"
+                type="button"
+                disabled={!checkInSession || checkInSteps.fingerprint}
+                onClick={() => setCheckInSteps((steps) => ({ ...steps, fingerprint: true }))}
+              >
+                {checkInSteps.fingerprint ? 'Done' : 'Simulate'}
+              </button>
+            </li>
+            <li className={checkInSteps.classCode ? 'is-complete' : ''}>
+              <span className={`attendance-step-indicator${checkInSteps.classCode ? ' is-complete' : ''}`} aria-hidden="true">
+                {checkInSteps.classCode && <Check size={17} />}
+              </span>
+              <div className="attendance-step-content">
+                <strong>Enter the class code or face check</strong>
+                <span>{checkInSession?.mode === 'B' ? 'Required' : 'Not required for this session'}</span>
+              </div>
+              <form className="attendance-class-code-form" onSubmit={submitClassCode}>
+                <label className="field">
+                  <span className="sr-only">Class code</span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    value={classCode}
+                    onChange={(event) => {
+                      setClassCode(event.target.value);
+                      setClassCodeError('');
+                    }}
+                    aria-label="Class code"
+                    aria-invalid={Boolean(classCodeError)}
+                    aria-describedby={classCodeError ? 'attendance-class-code-error' : undefined}
+                    maxLength={6}
+                    disabled={!checkInSession || checkInSession.mode !== 'B' || checkInSteps.classCode}
+                  />
+                </label>
+                <button
+                  className="button button-outline"
+                  type="submit"
+                  disabled={!checkInSession || checkInSession.mode !== 'B' || classCode.length !== 6 || isVerifyingClassCode || checkInSteps.classCode}
+                >
+                  {isVerifyingClassCode ? 'Checking…' : checkInSteps.classCode ? 'Done' : 'Submit'}
+                </button>
+              </form>
+              {classCodeError && <span className="field-error attendance-class-code-error" id="attendance-class-code-error" role="alert">{classCodeError}</span>}
+            </li>
+          </ol>
+        </section>
+      )}
+
+      {activeTab === 'courses' && !canManage && !canAdminister && (
+        <section className="attendance-panel">
+          <div className="attendance-panel-heading">
+            <BookOpen size={20} aria-hidden="true" />
+            <div>
+              <h2>Courses</h2>
+              <p>Course assignments are maintained by the Registrar. Check History for attendance records associated with your courses.</p>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {activeTab === 'excuse' && !canReviewSessions && (
+        <section className="attendance-panel">
           <div className="attendance-panel-heading">
             <ShieldCheck size={20} aria-hidden="true" />
             <div>
-              <h2>Link your university record</h2>
-              <p>Use your official student number. Your verified PU Circle email must match the email supplied by the Registrar.</p>
+              <h2>Request an excuse</h2>
+              <p>Contact your lecturer to request an excuse. Approved excused attendance will appear in History.</p>
             </div>
           </div>
-          <form
-            className="attendance-link-form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (studentNumber.trim()) linkStudent.mutate(studentNumber);
-            }}
-          >
-            <label className="field">
-              <span>Official student number</span>
-              <input value={studentNumber} onChange={(event) => setStudentNumber(event.target.value)} autoComplete="off" maxLength={80} required />
-            </label>
-            <button className="button button-primary" type="submit" disabled={linkStudent.isPending}>
-              {linkStudent.isPending ? 'Verifying…' : 'Link student record'}
-            </button>
-          </form>
-          <p className="privacy-note">This verification does not expose your record to other students. If your email is not present in the official roster, contact the attendance administrator.</p>
         </section>
       )}
+
     </section>
+    <nav className="attendance-bottom-nav" aria-label="Attendance sections">
+      <div className="attendance-bottom-nav-inner">
+        <button
+          id="attendance-tab-check-in"
+          type="button"
+          aria-controls="attendance-tabpanel"
+          aria-current={activeTab === 'check-in' ? 'page' : undefined}
+          onClick={() => setActiveTab('check-in')}
+        >
+          <Check size={19} aria-hidden="true" />
+          <span>Check in</span>
+        </button>
+        <button
+          id="attendance-tab-courses"
+          type="button"
+          aria-controls="attendance-tabpanel"
+          aria-current={activeTab === 'courses' ? 'page' : undefined}
+          onClick={() => setActiveTab('courses')}
+        >
+          <BookOpen size={19} aria-hidden="true" />
+          <span>Courses</span>
+        </button>
+        <button
+          id="attendance-tab-history"
+          type="button"
+          aria-controls="attendance-tabpanel"
+          aria-current={activeTab === 'history' ? 'page' : undefined}
+          onClick={() => setActiveTab('history')}
+        >
+          <History size={19} aria-hidden="true" />
+          <span>History</span>
+        </button>
+        <button
+          id="attendance-tab-excuse"
+          type="button"
+          aria-controls="attendance-tabpanel"
+          aria-current={activeTab === 'excuse' ? 'page' : undefined}
+          onClick={() => setActiveTab('excuse')}
+        >
+          <ShieldCheck size={19} aria-hidden="true" />
+          <span>Excuse</span>
+        </button>
+      </div>
+    </nav>
     </div>
   );
 }

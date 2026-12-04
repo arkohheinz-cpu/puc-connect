@@ -1,5 +1,4 @@
 import supabase  from './supabase';
-import * as tus from 'tus-js-client';
 import type {
   AttendanceAccess,
   AttendanceException,
@@ -29,6 +28,42 @@ export class ApiError extends Error {
     this.status = status;
     this.verificationUrl = verificationUrl;
   }
+}
+
+function generateUUID(): string {
+  const cryptoApi = globalThis.crypto;
+  if (typeof cryptoApi?.randomUUID === 'function') return cryptoApi.randomUUID();
+
+  const bytes = new Uint8Array(16);
+  if (typeof cryptoApi?.getRandomValues === 'function') {
+    cryptoApi.getRandomValues(bytes);
+  } else {
+    for (let index = 0; index < bytes.length; index += 1) {
+      bytes[index] = Math.floor(Math.random() * 256);
+    }
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function sanitizeFileName(name: string): string {
+  const extensionMatch = name.match(/(\.[a-zA-Z0-9]+)$/);
+  const extension = extensionMatch?.[1].toLowerCase() ?? '';
+  const nameWithoutExtension = extension
+    ? name.slice(0, -extension.length)
+    : name;
+  const sanitizedName = nameWithoutExtension
+    .replace(/[^\x00-\x7F]/g, '')
+    .replace(/\s+/g, '-')
+    .replace(/[^a-zA-Z0-9._-]/g, '')
+    .replace(/-+/g, '-')
+    .replace(/^[.-]+|[.-]+$/g, '')
+    .toLowerCase();
+
+  return `${sanitizedName || 'resource'}${extension}`;
 }
 
 function mapStudent(row: any, currentUserId?: string | null): Student {
@@ -260,9 +295,16 @@ type RawResourceRow = Record<string, any>;
 function mapResource(row: RawResourceRow, currentUserId?: string | null): StudyResource {
   const ownerId = row.user_id ?? row.uploader_id ?? row.owner_id ?? null;
   return {
-    id: Number(row.id),
+    id: String(row.id),
     title: String(row.title ?? ''),
     program: String(row.program ?? ''),
+    subject: row.subject == null ? String(row.program ?? '') : String(row.subject),
+    classLevel: row.class_level == null && row.classLevel == null && row.level == null
+      ? null
+      : String(row.class_level ?? row.classLevel ?? row.level),
+    description: row.description == null && row.announcement_body == null && row.announcementBody == null
+      ? null
+      : String(row.description ?? row.announcement_body ?? row.announcementBody),
     kind: (row.kind ?? 'file') as StudyResource['kind'],
     fileName: row.file_name ?? row.fileName ?? null,
     filePath: row.file_path ?? row.filePath ?? null,
@@ -300,7 +342,7 @@ export async function listStudyResources(program?: string): Promise<StudyResourc
   return (data ?? []).map((row: RawResourceRow) => mapResource(row, user?.id));
 }
 
-export async function getStudyResource(id: number): Promise<StudyResource> {
+export async function getStudyResource(id: string): Promise<StudyResource> {
   const { data: { user }, error: authError } = await supabase.auth.getUser();
   if (authError) throw new ApiError(authError.message, authError.status);
   if (!user) throw new ApiError('Sign in before viewing a study resource.', 401);
@@ -344,33 +386,23 @@ export async function uploadStudyResource(
     throw new ApiError('Clip end time must be after the start time.');
   }
 
-  const path = `${user.id}/${crypto.randomUUID()}-${input.fileName}`;
+  const sanitizedName = `${Date.now()}-${generateUUID()}-${sanitizeFileName(input.fileName)}`;
+  const path = `${user.id}/${sanitizedName}`;
   const { data: { session }, error: sessionError } = await supabase.auth.getSession();
   if (sessionError) throw new ApiError(sessionError.message);
   if (!session) throw new ApiError('Sign in before uploading study resources.', 401);
 
-  await new Promise<void>((resolve, reject) => {
-    const upload = new tus.Upload(file, {
-      endpoint: `${import.meta.env.VITE_SUPABASE_URL.replace(/\/$/, '')}/storage/v1/upload/resumable`,
-      headers: {
-        authorization: `Bearer ${session.access_token}`,
-        apikey: import.meta.env.VITE_SUPABASE_ANON_KEY,
-      },
-      metadata: {
-        bucketName: 'study-resources',
-        objectName: path,
-        contentType: input.mimeType,
-        cacheControl: '3600',
-      },
-      chunkSize: 6 * 1024 * 1024,
-      retryDelays: [0, 1000, 3000, 5000, 10000],
-      removeFingerprintOnSuccess: true,
-      onError: (error) => reject(new ApiError(error.message)),
-      onSuccess: () => resolve(),
+  console.info('Study resource storage upload path:', path);
+  const { error: uploadError } = await supabase.storage
+    .from('study-resources')
+    .upload(path, file, {
+      cacheControl: '3600',
+      contentType: input.mimeType,
+      upsert: false,
     });
-    upload.start();
-  });
+  if (uploadError) throw new ApiError(uploadError.message, 400);
 
+  console.info('Study resource database file_path:', path);
   const { data, error } = await supabase.from('study_resources').insert({
     title: input.title,
     program: input.program,
@@ -415,39 +447,69 @@ export async function getStudyResourceDownloadUrl(filePath: string, download = f
   const { data, error } = await supabase.storage
     .from('study-resources')
     .createSignedUrl(filePath, 3600, download ? { download: true } : undefined);
-  if (error) throw new ApiError(error.message);
+  if (error) {
+    console.error('Failed to create a signed URL for a study resource.', error);
+    throw new ApiError(error.message);
+  }
   return data.signedUrl;
 }
 
-export async function deleteStudyResource(id: number): Promise<void> {
+export async function studyResourceFileExists(filePath: string): Promise<boolean> {
+  const separator = filePath.lastIndexOf('/');
+  const folderPath = separator === -1 ? '' : filePath.slice(0, separator);
+  const fileName = separator === -1 ? filePath : filePath.slice(separator + 1);
+  if (!fileName) throw new ApiError('The saved file path is invalid.');
+
+  const { data, error } = await supabase.storage
+    .from('study-resources')
+    .list(folderPath, { limit: 100, search: fileName });
+  if (error) {
+    console.error('Failed to check whether a study resource file exists.', error);
+    throw new ApiError(error.message);
+  }
+  return (data ?? []).some((file) => file.name === fileName);
+}
+
+async function deleteStudyResourceRow(id: string, userId: string): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('study_resources')
+    .delete()
+    .eq('id', id)
+    .eq('user_id', userId)
+    .select('id')
+    .maybeSingle();
+  if (error) throw new ApiError(error.message);
+  return Boolean(data);
+}
+
+export async function deleteStudyResourceRecord(id: string): Promise<void> {
+  const user = await verifiedCurrentUser();
+  const deleted = await deleteStudyResourceRow(id, user.id);
+  if (!deleted) throw new ApiError('You can only remove resources you shared.', 404);
+}
+
+export async function deleteStudyResource(id: string): Promise<void> {
   const user = await verifiedCurrentUser();
   const { data: resource, error: readError } = await supabase
     .from('study_resources')
-    .select('file_path')
+    .select('file_path,user_id')
     .eq('id', id)
     .eq('user_id', user.id)
     .maybeSingle();
   if (readError) throw new ApiError(readError.message);
   if (!resource) throw new ApiError('You can only remove resources you shared.', 404);
 
-  const { data: deleted, error: deleteError } = await supabase
-    .from('study_resources')
-    .delete()
-    .eq('id', id)
-    .eq('user_id', user.id)
-    .select('id')
-    .maybeSingle();
-  if (deleteError) throw new ApiError(deleteError.message);
-  if (!deleted) throw new ApiError('The resource was not deleted. Refresh and try again.', 409);
-
   if (typeof resource.file_path === 'string' && resource.file_path) {
     const { error: storageError } = await supabase.storage
       .from('study-resources')
       .remove([resource.file_path]);
     if (storageError) {
-      throw new ApiError(`The resource was deleted, but its stored file could not be removed: ${storageError.message}`);
+      throw new ApiError(`The uploaded file could not be removed: ${storageError.message}`);
     }
   }
+
+  const deleted = await deleteStudyResourceRow(id, user.id);
+  if (!deleted) throw new ApiError('The resource was not deleted. Refresh and try again.', 409);
 }
 
 // ---------- attendance ----------

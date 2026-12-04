@@ -31,9 +31,12 @@ export type ResourceAudience = 'program' | 'all';
 export type StudyResourceKind = 'file' | 'video' | 'announcement';
 
 export type StudyResource = {
-  id: number;
+  id: string;
   title: string;
   program: string;
+  subject: string | null;
+  classLevel: string | null;
+  description: string | null;
   kind: StudyResourceKind;
   fileName: string | null;
   filePath: string | null;
